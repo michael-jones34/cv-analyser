@@ -1,0 +1,21 @@
+# Chroma persistent storage
+chroma_db/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# uv / virtualenv
+backend/.venv/
+
+# Environment
+backend/.env
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/.env.local
