@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 from app.config import Settings
-from app.indexing import DOCUMENT_SOURCES, _hash_file_path, compute_file_hash, run_indexing
+from app.indexing import (
+    DOCUMENT_SOURCES,
+    _FINGERPRINT_KEY,
+    _compute_chunker_fingerprint,
+    _hash_file_path,
+    compute_file_hash,
+    run_indexing,
+)
 from app.vector_store import get_collection
 
 
@@ -179,3 +186,71 @@ def test_missing_jd_raises_before_indexing(tmp_path: Path, embed_fn) -> None:
 
     with pytest.raises(FileNotFoundError, match="job_description.md"):
         run_indexing(settings, embed_fn)
+
+
+# ---------------------------------------------------------------------------
+# Chunker fingerprint
+# ---------------------------------------------------------------------------
+
+def test_fingerprint_stored_in_hash_file(tmp_path: Path, embed_fn) -> None:
+    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+
+    run_indexing(settings, embed_fn)
+
+    stored = json.loads(_hash_file_path(chroma_dir).read_text())
+    assert _FINGERPRINT_KEY in stored
+    assert stored[_FINGERPRINT_KEY]  # non-empty string
+
+
+def test_compute_chunker_fingerprint_changes_with_version(monkeypatch) -> None:
+    fp_before = _compute_chunker_fingerprint()
+    monkeypatch.setattr("app.document_processor.CHUNKER_VERSION", "bumped-for-test")
+    fp_after = _compute_chunker_fingerprint()
+    assert fp_before != fp_after
+
+
+def test_chunker_version_change_triggers_reindex(
+    tmp_path: Path, embed_fn, monkeypatch
+) -> None:
+    """Documents must be re-indexed when the chunker fingerprint changes,
+    even if the source files are unchanged."""
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings, embed_fn)  # first run — indexed
+
+    monkeypatch.setattr("app.document_processor.CHUNKER_VERSION", "bumped-for-test")
+
+    status = run_indexing(settings, embed_fn)  # second run — files unchanged
+
+    assert status["cv"] == "indexed"
+    assert status["job_description"] == "indexed"
+
+
+def test_fingerprint_updated_after_version_change(
+    tmp_path: Path, embed_fn, monkeypatch
+) -> None:
+    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings, embed_fn)
+
+    monkeypatch.setattr("app.document_processor.CHUNKER_VERSION", "bumped-for-test")
+    run_indexing(settings, embed_fn)
+
+    stored = json.loads(_hash_file_path(chroma_dir).read_text())
+    assert stored[_FINGERPRINT_KEY] == _compute_chunker_fingerprint()
+
+
+def test_no_reindex_when_fingerprint_and_docs_unchanged(
+    tmp_path: Path, embed_fn
+) -> None:
+    """When neither source files nor the chunker fingerprint change, all
+    documents must be skipped and no embeddings generated."""
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings, embed_fn)
+
+    status = run_indexing(settings, embed_fn)
+
+    assert status["cv"] == "skipped"
+    assert status["job_description"] == "skipped"

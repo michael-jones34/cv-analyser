@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 
 from .config import Settings
+from . import document_processor as _document_processor  # live attribute access for fingerprint
 from .document_processor import load_and_chunk
 from .vector_store import EmbedFn, delete_by_source, get_collection, index_documents
 
@@ -17,10 +18,30 @@ DOCUMENT_SOURCES: dict[str, str] = {
 
 _HASH_STATE_FILE = ".doc_hashes.json"
 
+# Key under which the chunker fingerprint is stored in the hash state file.
+# The leading underscore distinguishes it from document source name keys.
+_FINGERPRINT_KEY = "_chunker_fingerprint"
+
 
 def compute_file_hash(path: Path) -> str:
     """Return the SHA-256 hex digest of a file's contents."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _compute_chunker_fingerprint() -> str:
+    """Return a fingerprint that captures the current chunking configuration.
+
+    Combines CHUNKER_VERSION with the key parameters that determine how
+    documents are split. A change to any of these values will cause
+    run_indexing to re-index all documents on the next run, even if the
+    source files themselves are unchanged.
+    """
+    content = (
+        f"{_document_processor.CHUNKER_VERSION}"
+        f":{_document_processor.MAX_CHUNK_CHARS}"
+        f":{_document_processor.OVERLAP_CHARS}"
+    )
+    return hashlib.sha256(content.encode()).hexdigest()[:16]
 
 
 def _hash_file_path(chroma_path: Path) -> Path:
@@ -44,9 +65,18 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
     """Check document hashes and re-index any files that have changed.
 
     Returns a dict mapping each source name to its outcome:
-      "skipped"  — hash unchanged, no work done
+      "skipped"  — hash and fingerprint both unchanged, no work done
       "indexed"  — successfully (re-)indexed
       "error: …" — indexing failed; stored hash not updated
+
+    Re-indexing is triggered for a document when either its file hash has
+    changed or the chunker fingerprint has changed. The fingerprint captures
+    CHUNKER_VERSION plus MAX_CHUNK_CHARS and OVERLAP_CHARS, so changes to
+    either the algorithm or its parameters are detected automatically.
+
+    The new fingerprint is only committed to the state file when all documents
+    in a fingerprint-forced run index successfully. If any fail, the old
+    fingerprint is retained so the next run retries them.
 
     Raises FileNotFoundError before touching the vector store if any
     expected document is missing.
@@ -64,6 +94,16 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
             )
 
     stored_hashes = _load_stored_hashes(chroma_path)
+    current_fingerprint = _compute_chunker_fingerprint()
+    fingerprint_changed = stored_hashes.get(_FINGERPRINT_KEY) != current_fingerprint
+
+    if fingerprint_changed:
+        logger.info(
+            "Chunker fingerprint changed (stored=%s current=%s); all documents will be re-indexed.",
+            stored_hashes.get(_FINGERPRINT_KEY),
+            current_fingerprint,
+        )
+
     # Work from a copy so we only persist hashes for successful operations.
     pending_hashes = dict(stored_hashes)
     status: dict[str, str] = {}
@@ -74,12 +114,14 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
         doc_path = docs_path / filename
         current_hash = compute_file_hash(doc_path)
 
-        if stored_hashes.get(source) == current_hash:
+        needs_indexing = fingerprint_changed or stored_hashes.get(source) != current_hash
+
+        if not needs_indexing:
             logger.info("Unchanged, skipping: %s", filename)
             status[source] = "skipped"
             continue
 
-        logger.info("Changed or new, indexing: %s", filename)
+        logger.info("Indexing: %s", filename)
         try:
             chunks = load_and_chunk(doc_path)
             delete_by_source(collection, source)
@@ -90,6 +132,12 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
         except Exception as exc:
             logger.error("Failed to index %s: %s", filename, exc)
             status[source] = f"error: {exc}"
+
+    # Commit the new fingerprint only when all documents in a forced run
+    # succeeded. If any failed, keep the old fingerprint so the next run
+    # retries everything and eventually converges.
+    if not fingerprint_changed or all(v == "indexed" for v in status.values()):
+        pending_hashes[_FINGERPRINT_KEY] = current_fingerprint
 
     _save_hashes(chroma_path, pending_hashes)
     return status

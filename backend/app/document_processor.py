@@ -5,6 +5,13 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Increment this string whenever the chunking algorithm changes in a way that
+# would make existing indexed chunks stale (e.g. new splitting strategy, changed
+# heading hierarchy logic). Changing MAX_CHUNK_CHARS or OVERLAP_CHARS also
+# triggers re-indexing automatically via the fingerprint, so a version bump is
+# only needed for algorithmic changes that those parameters do not capture.
+CHUNKER_VERSION = "1"
+
 # Maximum characters per chunk before splitting further.
 MAX_CHUNK_CHARS = 800
 # Overlap between consecutive sub-chunks of the same section.
@@ -31,15 +38,16 @@ def load_and_chunk(path: Path) -> list[Chunk]:
     sections = _split_into_sections(text)
     chunks: list[Chunk] = []
 
-    for section_heading, section_text in sections:
-        for sub_text in _split_section(section_text):
+    for hierarchy_path, heading_prefix, body in sections:
+        for body_part in _split_section(body):
             idx = len(chunks)
+            full_text = f"{heading_prefix}\n\n{body_part}" if heading_prefix else body_part
             chunks.append(
                 Chunk(
                     id=f"{source}-{idx}",
-                    text=sub_text,
+                    text=full_text,
                     source=source,
-                    section=section_heading,
+                    section=hierarchy_path,
                     chunk_index=idx,
                 )
             )
@@ -48,41 +56,62 @@ def load_and_chunk(path: Path) -> list[Chunk]:
     return chunks
 
 
-def _split_into_sections(text: str) -> list[tuple[str, str]]:
-    """Split Markdown text at heading boundaries (levels 1–3).
+def _split_into_sections(text: str) -> list[tuple[str, str, str]]:
+    """Split Markdown text at heading boundaries (levels 1–6).
 
-    Returns a list of (heading_text, section_text) pairs. Text appearing
-    before the first heading is returned as a ("", ...) preamble entry.
-    The heading line is included in section_text so retrieved chunks are
-    self-contained.
+    Returns a list of (hierarchy_path, heading_prefix, body) tuples:
+      - hierarchy_path: full active heading hierarchy joined by " > ", used as
+        section metadata.
+      - heading_prefix: reconstructed heading lines from the active stack,
+        prepended to each chunk so retrieved text is self-contained.
+      - body: section body text, excluding the heading lines themselves.
+
+    Heading-only sections (body is empty) are skipped. Their headings are
+    retained in the active hierarchy stack for subsequent sections.
     """
-    heading_re = re.compile(r"^(#{1,3})\s+(.+)", re.MULTILINE)
+    heading_re = re.compile(r"^(#{1,6})\s+(.+)", re.MULTILINE)
     matches = list(heading_re.finditer(text))
 
     if not matches:
         stripped = text.strip()
-        return [("", stripped)] if stripped else []
+        return [("", "", stripped)] if stripped else []
 
-    sections: list[tuple[str, str]] = []
+    sections: list[tuple[str, str, str]] = []
 
     preamble = text[: matches[0].start()].strip()
     if preamble:
-        sections.append(("", preamble))
+        sections.append(("", "", preamble))
+
+    # Active heading stack: list of (level, heading_text).
+    heading_stack: list[tuple[int, str]] = []
 
     for i, match in enumerate(matches):
-        heading = match.group(2).strip()
+        level = len(match.group(1))
+        heading_text = match.group(2).strip()
+
+        # Drop entries at this level or deeper, then push the current heading.
+        heading_stack = [(l, h) for l, h in heading_stack if l < level]
+        heading_stack.append((level, heading_text))
+
         body_start = match.end()
         body_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         body = text[body_start:body_end].strip()
-        # Keep the heading line in the text for retrieval context.
-        section_text = f"{match.group(0)}\n\n{body}".strip() if body else match.group(0).strip()
-        sections.append((heading, section_text))
+
+        # Skip sections that contain only whitespace — their heading is already
+        # on the stack and will appear as an ancestor of subsequent sections.
+        if not body:
+            continue
+
+        hierarchy_path = " > ".join(h for _, h in heading_stack)
+        heading_prefix = "\n".join(f"{'#' * l} {h}" for l, h in heading_stack)
+
+        sections.append((hierarchy_path, heading_prefix, body))
 
     return sections
 
 
 def _split_section(text: str) -> list[str]:
-    """Split a section into sub-chunks when it exceeds MAX_CHUNK_CHARS.
+    """Split a body into sub-chunks when it exceeds MAX_CHUNK_CHARS.
 
     Consecutive sub-chunks overlap by OVERLAP_CHARS characters so context
     is not lost at boundaries.

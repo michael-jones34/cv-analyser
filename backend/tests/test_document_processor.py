@@ -7,9 +7,12 @@ from app.document_processor import (
     OVERLAP_CHARS,
     Chunk,
     load_and_chunk,
-    _split_into_sections,
     _split_section,
 )
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
 
 SIMPLE_DOC = """\
 # Jane Smith
@@ -33,6 +36,48 @@ Developed REST APIs in Python and Go.
 Python, Go, Kubernetes, PostgreSQL.
 """
 
+# Document with multiple levels of nesting and heading-only parent sections.
+HIERARCHICAL_DOC = """\
+# Professional Experience
+
+## Employment History
+
+### Northbridge Technology Group
+
+#### Senior Management Accountant
+
+Led a team of five accountants and managed quarterly reporting.
+
+#### Management Accountant
+
+Supported month-end close processes and variance analysis.
+
+## Education
+
+### University of Example
+
+Studied accounting and finance.
+"""
+
+# Document that tests level demotion (going back up the heading hierarchy).
+CONSECUTIVE_HEADINGS_DOC = """\
+# Document
+
+## Section A
+
+### Subsection A1
+
+Content of subsection A1.
+
+## Section B
+
+Content of section B directly.
+"""
+
+
+# ---------------------------------------------------------------------------
+# Core metadata and structure
+# ---------------------------------------------------------------------------
 
 def test_chunks_have_required_metadata_fields(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
@@ -76,9 +121,11 @@ def test_section_heading_captured(tmp_path: Path) -> None:
     chunks = load_and_chunk(doc)
     sections = {c.section for c in chunks}
 
-    assert "Summary" in sections
-    assert "Experience" in sections
-    assert "Skills" in sections
+    # With hierarchy, "Experience" only appears as part of deeper paths;
+    # check that each term appears somewhere in the section strings.
+    assert any("Summary" in s for s in sections)
+    assert any("Experience" in s for s in sections)
+    assert any("Skills" in s for s in sections)
 
 
 def test_heading_line_included_in_chunk_text(tmp_path: Path) -> None:
@@ -86,11 +133,105 @@ def test_heading_line_included_in_chunk_text(tmp_path: Path) -> None:
     doc.write_text(SIMPLE_DOC, encoding="utf-8")
 
     chunks = load_and_chunk(doc)
-    # Every chunk that belongs to a named section should contain its heading.
     for chunk in chunks:
         if chunk.section:
-            assert chunk.section in chunk.text
+            # Every heading in the hierarchy path should appear in the chunk text.
+            for part in chunk.section.split(" > "):
+                assert part in chunk.text, (
+                    f"Expected '{part}' in chunk text for section '{chunk.section}'"
+                )
 
+
+# ---------------------------------------------------------------------------
+# Heading hierarchy
+# ---------------------------------------------------------------------------
+
+def test_section_metadata_has_full_hierarchy(tmp_path: Path) -> None:
+    doc = tmp_path / "cv.md"
+    doc.write_text(HIERARCHICAL_DOC, encoding="utf-8")
+
+    chunks = load_and_chunk(doc)
+    sections = {c.section for c in chunks}
+
+    expected = (
+        "Professional Experience > Employment History"
+        " > Northbridge Technology Group > Senior Management Accountant"
+    )
+    assert expected in sections
+
+
+def test_chunk_text_includes_all_ancestor_heading_lines(tmp_path: Path) -> None:
+    doc = tmp_path / "cv.md"
+    doc.write_text(HIERARCHICAL_DOC, encoding="utf-8")
+
+    chunks = load_and_chunk(doc)
+    for chunk in chunks:
+        for part in chunk.section.split(" > "):
+            assert part in chunk.text, (
+                f"Ancestor heading '{part}' missing from chunk text "
+                f"(section='{chunk.section}')"
+            )
+
+
+def test_heading_only_section_produces_no_chunk(tmp_path: Path) -> None:
+    """A heading immediately followed by a child heading must not become a chunk."""
+    doc_text = (
+        "# Doc\n\n"
+        "## Employment History\n\n"
+        "### Senior Accountant\n\n"
+        "Led monthly reporting."
+    )
+    doc = tmp_path / "cv.md"
+    doc.write_text(doc_text, encoding="utf-8")
+
+    chunks = load_and_chunk(doc)
+    sections = {c.section for c in chunks}
+
+    # Employment History alone has no body — must not appear as a leaf section.
+    assert "Doc > Employment History" not in sections
+    # Its content should be accessible through the full hierarchy.
+    assert "Doc > Employment History > Senior Accountant" in sections
+
+
+def test_heading_level_demotion_clears_deeper_headings(tmp_path: Path) -> None:
+    """Returning to a higher heading level must drop any deeper heading levels."""
+    doc = tmp_path / "cv.md"
+    doc.write_text(CONSECUTIVE_HEADINGS_DOC, encoding="utf-8")
+
+    chunks = load_and_chunk(doc)
+    sections = {c.section for c in chunks}
+
+    # Section B is at level 2; it must not carry Section A's child.
+    assert "Document > Section B" in sections
+    assert not any("Subsection A1" in s and "Section B" in s for s in sections)
+
+
+def test_all_subchunks_of_long_section_carry_hierarchy(tmp_path: Path) -> None:
+    """All sub-chunks produced by splitting a long section must include the full
+    heading hierarchy in their text."""
+    long_body = "y " * 600  # over MAX_CHUNK_CHARS
+    doc_text = (
+        "# Professional Experience\n\n"
+        "## Employment History\n\n"
+        f"### Role\n\n{long_body}"
+    )
+    doc = tmp_path / "cv.md"
+    doc.write_text(doc_text, encoding="utf-8")
+
+    chunks = load_and_chunk(doc)
+    expected_section = "Professional Experience > Employment History > Role"
+    role_chunks = [c for c in chunks if c.section == expected_section]
+
+    assert len(role_chunks) > 1, "Expected the long section to be split"
+    for chunk in role_chunks:
+        assert "Professional Experience" in chunk.text
+        assert "Employment History" in chunk.text
+        assert "Role" in chunk.text
+
+
+# ---------------------------------------------------------------------------
+# Long-section splitting and overlap
+# ---------------------------------------------------------------------------
 
 def test_long_section_produces_multiple_chunks(tmp_path: Path) -> None:
     long_body = "x " * 500  # well over MAX_CHUNK_CHARS
@@ -99,7 +240,7 @@ def test_long_section_produces_multiple_chunks(tmp_path: Path) -> None:
     doc.write_text(doc_text, encoding="utf-8")
 
     chunks = load_and_chunk(doc)
-    big_section_chunks = [c for c in chunks if c.section == "Big Section"]
+    big_section_chunks = [c for c in chunks if "Big Section" in c.section]
 
     assert len(big_section_chunks) > 1
 
@@ -110,13 +251,19 @@ def test_long_section_chunks_overlap(tmp_path: Path) -> None:
     doc.write_text(f"# Doc\n\n## S\n\n{long_body}", encoding="utf-8")
 
     chunks = load_and_chunk(doc)
-    sub = [c for c in chunks if c.section == "S"]
+    sub = [c for c in chunks if c.section == "Doc > S"]
 
     assert len(sub) >= 2
-    # The tail of chunk n should appear at the head of chunk n+1.
-    tail = sub[0].text[-OVERLAP_CHARS:]
-    assert sub[1].text.startswith(tail)
+    # Strip the shared heading prefix to isolate the body, then check overlap.
+    # The heading prefix ends at the first blank line ("\n\n").
+    body_0 = sub[0].text.split("\n\n", 1)[1]
+    body_1 = sub[1].text.split("\n\n", 1)[1]
+    assert body_1.startswith(body_0[-OVERLAP_CHARS:])
 
+
+# ---------------------------------------------------------------------------
+# Edge cases
+# ---------------------------------------------------------------------------
 
 def test_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="missing.md"):
@@ -142,6 +289,10 @@ def test_source_derived_from_filename(tmp_path: Path) -> None:
 
     assert all(c.source == "job_description" for c in chunks)
 
+
+# ---------------------------------------------------------------------------
+# _split_section unit tests
+# ---------------------------------------------------------------------------
 
 def test_split_section_returns_single_chunk_when_short() -> None:
     text = "Short text."
