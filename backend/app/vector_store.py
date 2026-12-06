@@ -135,6 +135,91 @@ def retrieve(
     ]
 
 
+def get_chunk_embeddings(
+    collection: Collection,
+    document_id: str,
+) -> list[tuple[str, list[float]]]:
+    """Return (chunk_id, embedding) pairs for all chunks of a document.
+
+    Returns an empty list when the document has no chunks in the collection.
+    Does not call any external API — the vectors are read from Chroma's store.
+    """
+    result = collection.get(
+        where={"document_id": document_id},
+        include=["embeddings"],
+    )
+    if not result["ids"]:
+        return []
+    # Chroma may return numpy arrays; convert to plain Python lists so callers
+    # receive the type declared in the signature.
+    return [
+        (chunk_id, emb.tolist() if hasattr(emb, "tolist") else list(emb))
+        for chunk_id, emb in zip(result["ids"], result["embeddings"])
+    ]
+
+
+def query_by_embeddings(
+    collection: Collection,
+    embeddings: list[list[float]],
+    n_results: int = 5,
+    document_type_filter: str | None = None,
+) -> list[list[dict]]:
+    """Query the collection with multiple pre-computed embedding vectors in one call.
+
+    Returns a list of result lists, one per input embedding, in the same order.
+    Each result dict has: id, text, document_type, document_id, section,
+    chunk_index, distance.
+
+    The filtered subset count is computed once for the whole batch, avoiding
+    a separate round-trip per query vector.
+    """
+    if not embeddings:
+        return []
+
+    where = {"document_type": document_type_filter} if document_type_filter else None
+
+    # Count the filtered subset once; the same effective_n applies to every query.
+    if where is not None:
+        count = len(collection.get(where=where, include=["metadatas"])["ids"])
+    else:
+        count = collection.count()
+
+    if count == 0:
+        return [[] for _ in embeddings]
+    effective_n = min(n_results, count)
+
+    results = collection.query(
+        query_embeddings=embeddings,
+        n_results=effective_n,
+        where=where,
+        include=["documents", "metadatas", "distances"],
+    )
+
+    # Chroma returns column-oriented results: results["ids"][i] is the list of
+    # matching chunk IDs for the i-th query vector.
+    output: list[list[dict]] = []
+    for i in range(len(embeddings)):
+        query_results = [
+            {
+                "id": chunk_id,
+                "text": text,
+                "document_type": metadata["document_type"],
+                "document_id": metadata["document_id"],
+                "section": metadata["section"],
+                "chunk_index": metadata["chunk_index"],
+                "distance": distance,
+            }
+            for chunk_id, text, metadata, distance in zip(
+                results["ids"][i],
+                results["documents"][i],
+                results["metadatas"][i],
+                results["distances"][i],
+            )
+        ]
+        output.append(query_results)
+    return output
+
+
 def make_openai_embed_fn(client, model: str) -> EmbedFn:
     """Return an EmbedFn that calls the OpenAI embeddings API.
 

@@ -7,6 +7,7 @@
 
 from app.config import Settings
 from app.indexing import run_indexing
+from app.shortlisting import rank_jobs_for_cv
 from app.vector_store import get_collection, make_openai_embed_fn, retrieve
 from openai import OpenAI
 
@@ -140,3 +141,30 @@ if cv_meta["ids"]:
         print(f"  {r['text'][:200]}")
 else:
     print("\nNo CV documents found — skipping individual document retrieval.")
+
+# ---------------------------------------------------------------------------
+# Job shortlisting
+# ---------------------------------------------------------------------------
+cv_meta = collection.get(where={"document_type": "cv"}, include=["metadatas"])
+if cv_meta["ids"]:
+    shortlist_cv_id = cv_meta["metadatas"][0]["document_id"]
+    print(f"\n=== Job shortlist for CV: {shortlist_cv_id} ===")
+
+    shortlist = rank_jobs_for_cv(collection, shortlist_cv_id)
+
+    if not shortlist:
+        print("  No job descriptions could be ranked (none indexed, or no matches found).")
+    else:
+        for rank, entry in enumerate(shortlist, start=1):
+            print(f"\n  #{rank}  {entry.document_id}  (score: {entry.score:.4f})")
+            print(f"       Contributing CV chunks: {len(entry.matches)}")
+            for match in entry.matches:
+                print(
+                    f"       CV chunk: {match.cv_chunk_id}"
+                    f"  →  JD chunk: {match.jd_chunk_id}"
+                    f"  |  distance: {match.distance:.4f}"
+                    f"  |  similarity: {match.similarity:.4f}"
+                )
+else:
+    print("\n=== Job shortlist ===")
+    print("  No CV documents found — skipping shortlisting.")

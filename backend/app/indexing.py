@@ -28,18 +28,23 @@ def compute_file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _compute_chunker_fingerprint() -> str:
-    """Return a fingerprint that captures the current chunking configuration.
+def _compute_chunker_fingerprint(embedding_model: str) -> str:
+    """Return a fingerprint that captures the current chunking and embedding configuration.
 
-    Combines CHUNKER_VERSION with the key parameters that determine how
-    documents are split. A change to any of these values will cause
-    run_indexing to re-index all documents on the next run, even if the
-    source files themselves are unchanged.
+    Combines CHUNKER_VERSION, key splitting parameters, and the embedding model
+    identifier. A change to any of these values will cause run_indexing to
+    re-index all documents on the next run, even if the source files themselves
+    are unchanged.
+
+    The embedding model is included because stored vectors become stale when the
+    model changes, even if two models happen to produce vectors with the same
+    dimensions.
     """
     content = (
         f"{_document_processor.CHUNKER_VERSION}"
         f":{_document_processor.MAX_CHUNK_CHARS}"
         f":{_document_processor.OVERLAP_CHARS}"
+        f":{embedding_model}"
     )
     return hashlib.sha256(content.encode()).hexdigest()[:16]
 
@@ -110,7 +115,7 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
     discovered = _discover_documents(docs_path)
 
     stored_hashes = _load_stored_hashes(chroma_path)
-    current_fingerprint = _compute_chunker_fingerprint()
+    current_fingerprint = _compute_chunker_fingerprint(settings.embedding_model)
     fingerprint_changed = stored_hashes.get(_FINGERPRINT_KEY) != current_fingerprint
 
     if fingerprint_changed:

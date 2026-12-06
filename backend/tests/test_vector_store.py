@@ -1,7 +1,13 @@
 from chromadb import Collection
 
 from app.document_processor import Chunk
-from app.vector_store import delete_by_document_id, index_documents, retrieve
+from app.vector_store import (
+    delete_by_document_id,
+    get_chunk_embeddings,
+    index_documents,
+    query_by_embeddings,
+    retrieve,
+)
 
 
 def _make_chunk(
@@ -157,3 +163,112 @@ def test_retrieve_n_results_clamped_to_filtered_size(collection: Collection, emb
     )
 
     assert len(results) == 2  # only 2 CV chunks exist
+
+
+# ---------------------------------------------------------------------------
+# get_chunk_embeddings
+# ---------------------------------------------------------------------------
+
+def test_get_chunk_embeddings_returns_id_and_vector_pairs(collection: Collection, embed_fn) -> None:
+    index_documents(collection, CV_CHUNKS, embed_fn)
+    pairs = get_chunk_embeddings(collection, "cvs/cv")
+
+    assert len(pairs) == 2
+    for chunk_id, embedding in pairs:
+        assert isinstance(chunk_id, str)
+        assert isinstance(embedding, list)
+        assert all(isinstance(v, float) for v in embedding)
+
+
+def test_get_chunk_embeddings_preserves_chunk_ids(collection: Collection, embed_fn) -> None:
+    index_documents(collection, CV_CHUNKS, embed_fn)
+    pairs = get_chunk_embeddings(collection, "cvs/cv")
+    ids = {chunk_id for chunk_id, _ in pairs}
+
+    assert ids == {"cvs-cv-0", "cvs-cv-1"}
+
+
+def test_get_chunk_embeddings_returns_empty_for_unknown_document_id(
+    collection: Collection, embed_fn
+) -> None:
+    index_documents(collection, CV_CHUNKS, embed_fn)
+    pairs = get_chunk_embeddings(collection, "cvs/nonexistent")
+
+    assert pairs == []
+
+
+# ---------------------------------------------------------------------------
+# query_by_embeddings
+# ---------------------------------------------------------------------------
+
+def test_query_by_embeddings_returns_one_list_per_query(
+    collection: Collection, embed_fn
+) -> None:
+    index_documents(collection, CV_CHUNKS + JD_CHUNKS, embed_fn)
+    embeddings = [cv.text for cv in CV_CHUNKS]
+    # Use the embed_fn to produce valid query vectors.
+    query_vecs = embed_fn(embeddings)
+
+    results = query_by_embeddings(collection, query_vecs, n_results=2)
+
+    assert len(results) == len(query_vecs)
+    for result_list in results:
+        assert isinstance(result_list, list)
+
+
+def test_query_by_embeddings_includes_chunk_id(collection: Collection, embed_fn) -> None:
+    index_documents(collection, CV_CHUNKS, embed_fn)
+    query_vec = embed_fn([CV_CHUNKS[0].text])
+
+    results = query_by_embeddings(collection, query_vec, n_results=2)
+
+    for r in results[0]:
+        assert "id" in r
+        assert isinstance(r["id"], str)
+
+
+def test_query_by_embeddings_document_type_filter(collection: Collection, embed_fn) -> None:
+    index_documents(collection, CV_CHUNKS + JD_CHUNKS, embed_fn)
+    query_vec = embed_fn([CV_CHUNKS[0].text])
+
+    results = query_by_embeddings(
+        collection, query_vec, n_results=4, document_type_filter="job_description"
+    )
+
+    assert all(r["document_type"] == "job_description" for r in results[0])
+
+
+def test_query_by_embeddings_n_results_clamped_to_filtered_count(
+    collection: Collection, embed_fn
+) -> None:
+    index_documents(collection, CV_CHUNKS + JD_CHUNKS, embed_fn)  # 2 JD chunks
+    query_vec = embed_fn([CV_CHUNKS[0].text])
+
+    results = query_by_embeddings(
+        collection, query_vec, n_results=10, document_type_filter="job_description"
+    )
+
+    assert len(results[0]) == 2  # only 2 JD chunks exist
+
+
+def test_query_by_embeddings_empty_input_returns_empty(collection: Collection, embed_fn) -> None:
+    index_documents(collection, CV_CHUNKS, embed_fn)
+    results = query_by_embeddings(collection, [], n_results=5)
+
+    assert results == []
+
+
+def test_query_by_embeddings_correct_result_association(
+    collection: Collection, embed_fn
+) -> None:
+    """Results at index i must correspond to the query embedding at index i."""
+    index_documents(collection, CV_CHUNKS, embed_fn)
+    # Use the exact stored text so the i-th query returns the i-th chunk first.
+    query_vecs = embed_fn([c.text for c in CV_CHUNKS])
+
+    results = query_by_embeddings(collection, query_vecs, n_results=2)
+
+    assert len(results) == 2
+    # Each query's top result should be the chunk whose text was used as the query.
+    assert results[0][0]["chunk_index"] == 0
+    assert results[1][0]["chunk_index"] == 1

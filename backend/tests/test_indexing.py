@@ -314,9 +314,10 @@ def test_fingerprint_stored_in_hash_file(tmp_path: Path, embed_fn) -> None:
 
 
 def test_compute_chunker_fingerprint_changes_with_version(monkeypatch) -> None:
-    fp_before = _compute_chunker_fingerprint()
+    model = "text-embedding-3-small"
+    fp_before = _compute_chunker_fingerprint(model)
     monkeypatch.setattr("app.document_processor.CHUNKER_VERSION", "bumped-for-test")
-    fp_after = _compute_chunker_fingerprint()
+    fp_after = _compute_chunker_fingerprint(model)
     assert fp_before != fp_after
 
 
@@ -348,7 +349,7 @@ def test_fingerprint_updated_after_version_change(
     run_indexing(settings, embed_fn)
 
     stored = json.loads(_hash_file_path(chroma_dir).read_text())
-    assert stored[_FINGERPRINT_KEY] == _compute_chunker_fingerprint()
+    assert stored[_FINGERPRINT_KEY] == _compute_chunker_fingerprint("text-embedding-3-small")
 
 
 def test_no_reindex_when_fingerprint_and_docs_unchanged(
@@ -364,3 +365,54 @@ def test_no_reindex_when_fingerprint_and_docs_unchanged(
 
     assert status[CV_DOC_ID] == "skipped"
     assert status[JD_DOC_ID] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# Embedding model fingerprint
+# ---------------------------------------------------------------------------
+
+def test_fingerprint_changes_with_embedding_model() -> None:
+    """Different embedding models must produce different fingerprints."""
+    fp_small = _compute_chunker_fingerprint("text-embedding-3-small")
+    fp_large = _compute_chunker_fingerprint("text-embedding-3-large")
+    assert fp_small != fp_large
+
+
+def test_embedding_model_change_triggers_reindex(tmp_path: Path, embed_fn) -> None:
+    """Changing the embedding model must force re-indexing of all documents."""
+    settings_v1, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings_v1, embed_fn)
+
+    # Same data, same chunks, different embedding model.
+    settings_v2 = Settings(
+        openai_api_key="test-key",
+        documents_path=docs_dir,
+        chroma_path=chroma_dir,
+        chroma_collection_name=settings_v1.chroma_collection_name,
+        embedding_model="text-embedding-3-large",
+    )
+
+    status = run_indexing(settings_v2, embed_fn)
+
+    assert status[CV_DOC_ID] == "indexed"
+    assert status[JD_DOC_ID] == "indexed"
+
+
+def test_fingerprint_updated_after_model_change(tmp_path: Path, embed_fn) -> None:
+    """The stored fingerprint must reflect the new model after a successful run."""
+    settings_v1, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings_v1, embed_fn)
+
+    settings_v2 = Settings(
+        openai_api_key="test-key",
+        documents_path=docs_dir,
+        chroma_path=chroma_dir,
+        chroma_collection_name=settings_v1.chroma_collection_name,
+        embedding_model="text-embedding-3-large",
+    )
+    run_indexing(settings_v2, embed_fn)
+
+    stored = json.loads(_hash_file_path(chroma_dir).read_text())
+    assert stored[_FINGERPRINT_KEY] == _compute_chunker_fingerprint("text-embedding-3-large")
