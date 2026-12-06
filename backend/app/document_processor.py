@@ -22,18 +22,24 @@ OVERLAP_CHARS = 100
 class Chunk:
     id: str
     text: str
-    source: str
+    document_type: str  # "cv" or "job_description"
+    document_id: str    # relative path without extension, e.g. "cvs/daniel_mercer_cv"
     section: str
     chunk_index: int
 
 
-def load_and_chunk(path: Path) -> list[Chunk]:
-    """Load a Markdown file and split it into chunks with metadata."""
+def load_and_chunk(path: Path, document_type: str, document_id: str) -> list[Chunk]:
+    """Load a Markdown file and split it into chunks with metadata.
+
+    document_type and document_id are supplied by the caller (indexing.py)
+    rather than derived from the path, so multiple files of the same type
+    each get a stable, unique identity.
+    """
     if not path.exists():
         raise FileNotFoundError(f"Document not found: {path}")
 
     text = path.read_text(encoding="utf-8")
-    source = path.stem  # filename without extension, e.g. "cv"
+    id_prefix = document_id.replace("/", "-")
 
     sections = _split_into_sections(text)
     chunks: list[Chunk] = []
@@ -44,9 +50,10 @@ def load_and_chunk(path: Path) -> list[Chunk]:
             full_text = f"{heading_prefix}\n\n{body_part}" if heading_prefix else body_part
             chunks.append(
                 Chunk(
-                    id=f"{source}-{idx}",
+                    id=f"{id_prefix}-{idx}",
                     text=full_text,
-                    source=source,
+                    document_type=document_type,
+                    document_id=document_id,
                     section=hierarchy_path,
                     chunk_index=idx,
                 )

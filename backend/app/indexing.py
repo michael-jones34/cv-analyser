@@ -6,21 +6,21 @@ from pathlib import Path
 from .config import Settings
 from . import document_processor as _document_processor  # live attribute access for fingerprint
 from .document_processor import load_and_chunk
-from .vector_store import EmbedFn, delete_by_source, get_collection, index_documents
+from .vector_store import EmbedFn, delete_by_document_id, get_collection, index_documents
 
 logger = logging.getLogger(__name__)
-
-# Maps the source name used in chunk metadata to its filename.
-DOCUMENT_SOURCES: dict[str, str] = {
-    "cv": "cv.md",
-    "job_description": "job_description.md",
-}
 
 _HASH_STATE_FILE = ".doc_hashes.json"
 
 # Key under which the chunker fingerprint is stored in the hash state file.
-# The leading underscore distinguishes it from document source name keys.
+# The leading underscore distinguishes it from document_id keys.
 _FINGERPRINT_KEY = "_chunker_fingerprint"
+
+# Maps each recognised subdirectory name to its document_type label.
+_DIR_TO_TYPE: dict[str, str] = {
+    "cvs": "cv",
+    "job_descriptions": "job_description",
+}
 
 
 def compute_file_hash(path: Path) -> str:
@@ -61,12 +61,33 @@ def _save_hashes(chroma_path: Path, hashes: dict[str, str]) -> None:
     )
 
 
-def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
-    """Check document hashes and re-index any files that have changed.
+def _discover_documents(documents_path: Path) -> dict[str, tuple[str, Path]]:
+    """Discover Markdown files in cvs/ and job_descriptions/ subdirectories.
 
-    Returns a dict mapping each source name to its outcome:
+    Returns a dict mapping document_id to (document_type, path). Files outside
+    the two recognised directories are ignored. An empty directory is valid.
+
+    document_id is the path relative to documents_path, without the .md
+    extension and with POSIX separators, e.g. "cvs/daniel_mercer_cv".
+    """
+    result: dict[str, tuple[str, Path]] = {}
+    for dir_name, doc_type in _DIR_TO_TYPE.items():
+        subdir = documents_path / dir_name
+        if not subdir.is_dir():
+            continue
+        for path in sorted(subdir.glob("*.md")):
+            doc_id = f"{dir_name}/{path.stem}"
+            result[doc_id] = (doc_type, path)
+    return result
+
+
+def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
+    """Discover documents, then check hashes and re-index any that have changed.
+
+    Returns a dict mapping each document_id to its outcome:
       "skipped"  — hash and fingerprint both unchanged, no work done
       "indexed"  — successfully (re-)indexed
+      "deleted"  — file removed from disk; chunks deleted from Chroma
       "error: …" — indexing failed; stored hash not updated
 
     Re-indexing is triggered for a document when either its file hash has
@@ -74,24 +95,19 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
     CHUNKER_VERSION plus MAX_CHUNK_CHARS and OVERLAP_CHARS, so changes to
     either the algorithm or its parameters are detected automatically.
 
-    The new fingerprint is only committed to the state file when all documents
-    in a fingerprint-forced run index successfully. If any fail, the old
-    fingerprint is retained so the next run retries them.
+    The new fingerprint is only committed to the state file when no errors
+    occurred. If any indexing operation fails, the old fingerprint is retained
+    so the next run retries everything and eventually converges.
 
-    Raises FileNotFoundError before touching the vector store if any
-    expected document is missing.
+    NOTE: This implementation is not compatible with the previous hash state
+    format, which used bare source names ("cv", "job_description") as keys.
+    If an existing chroma_db/ contains data indexed by the old code, delete
+    chroma_db/ entirely before the first run to ensure a clean re-index.
     """
     docs_path = settings.documents_path
     chroma_path = settings.chroma_path
 
-    # Fail fast if any required document is absent.
-    for source, filename in DOCUMENT_SOURCES.items():
-        doc_path = docs_path / filename
-        if not doc_path.exists():
-            raise FileNotFoundError(
-                f"Required document not found: {doc_path}. "
-                f"Add {filename} to the documents/ directory."
-            )
+    discovered = _discover_documents(docs_path)
 
     stored_hashes = _load_stored_hashes(chroma_path)
     current_fingerprint = _compute_chunker_fingerprint()
@@ -110,33 +126,39 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
 
     collection = get_collection(chroma_path, settings.chroma_collection_name)
 
-    for source, filename in DOCUMENT_SOURCES.items():
-        doc_path = docs_path / filename
-        current_hash = compute_file_hash(doc_path)
+    # Remove documents that have been deleted from disk.
+    stored_doc_ids = {k for k in stored_hashes if not k.startswith("_")}
+    for doc_id in sorted(stored_doc_ids - discovered.keys()):
+        logger.info("Document removed from disk, deleting from index: %s", doc_id)
+        delete_by_document_id(collection, doc_id)
+        del pending_hashes[doc_id]
+        status[doc_id] = "deleted"
 
-        needs_indexing = fingerprint_changed or stored_hashes.get(source) != current_hash
+    # Index new or changed documents.
+    for doc_id, (doc_type, path) in discovered.items():
+        current_hash = compute_file_hash(path)
+        needs_indexing = fingerprint_changed or stored_hashes.get(doc_id) != current_hash
 
         if not needs_indexing:
-            logger.info("Unchanged, skipping: %s", filename)
-            status[source] = "skipped"
+            logger.info("Unchanged, skipping: %s", path.name)
+            status[doc_id] = "skipped"
             continue
 
-        logger.info("Indexing: %s", filename)
+        logger.info("Indexing: %s (%s)", path.name, doc_id)
         try:
-            chunks = load_and_chunk(doc_path)
-            delete_by_source(collection, source)
+            chunks = load_and_chunk(path, doc_type, doc_id)
+            delete_by_document_id(collection, doc_id)
             index_documents(collection, chunks, embed_fn)
-            # Only record the new hash after successful indexing.
-            pending_hashes[source] = current_hash
-            status[source] = "indexed"
+            pending_hashes[doc_id] = current_hash
+            status[doc_id] = "indexed"
         except Exception as exc:
-            logger.error("Failed to index %s: %s", filename, exc)
-            status[source] = f"error: {exc}"
+            logger.error("Failed to index %s: %s", path.name, exc)
+            status[doc_id] = f"error: {exc}"
 
-    # Commit the new fingerprint only when all documents in a forced run
-    # succeeded. If any failed, keep the old fingerprint so the next run
-    # retries everything and eventually converges.
-    if not fingerprint_changed or all(v == "indexed" for v in status.values()):
+    # Commit the new fingerprint only when no indexing errors occurred.
+    # If any failed, keep the old fingerprint so the next run retries them.
+    any_errors = any(v.startswith("error:") for v in status.values())
+    if not fingerprint_changed or not any_errors:
         pending_hashes[_FINGERPRINT_KEY] = current_fingerprint
 
     _save_hashes(chroma_path, pending_hashes)

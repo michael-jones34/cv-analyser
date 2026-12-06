@@ -5,7 +5,6 @@ import pytest
 
 from app.config import Settings
 from app.indexing import (
-    DOCUMENT_SOURCES,
     _FINGERPRINT_KEY,
     _compute_chunker_fingerprint,
     _hash_file_path,
@@ -14,18 +13,31 @@ from app.indexing import (
 )
 from app.vector_store import get_collection
 
+# Stable document IDs used throughout these tests, matching the file layout
+# produced by _write_docs().
+CV_DOC_ID = "cvs/cv"
+JD_DOC_ID = "job_descriptions/job_description"
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _write_docs(docs_dir: Path, cv_text: str = None, jd_text: str = None) -> None:
-    """Write both document files to docs_dir."""
-    (docs_dir / "cv.md").write_text(
+def _write_docs(
+    docs_dir: Path,
+    cv_text: str = None,
+    jd_text: str = None,
+) -> None:
+    """Write one CV and one JD into the expected subdirectory structure."""
+    cvs_dir = docs_dir / "cvs"
+    jds_dir = docs_dir / "job_descriptions"
+    cvs_dir.mkdir(exist_ok=True)
+    jds_dir.mkdir(exist_ok=True)
+    (cvs_dir / "cv.md").write_text(
         cv_text or "# CV\n\n## Summary\n\nExperienced engineer.",
         encoding="utf-8",
     )
-    (docs_dir / "job_description.md").write_text(
+    (jds_dir / "job_description.md").write_text(
         jd_text or "# Job\n\n## Requirements\n\nFive years Python.",
         encoding="utf-8",
     )
@@ -68,13 +80,13 @@ def test_compute_file_hash_changes_with_content(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def test_new_documents_are_indexed(tmp_path: Path, embed_fn) -> None:
-    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    settings, docs_dir, _ = _make_settings(tmp_path)
     _write_docs(docs_dir)
 
     status = run_indexing(settings, embed_fn)
 
-    assert status["cv"] == "indexed"
-    assert status["job_description"] == "indexed"
+    assert status[CV_DOC_ID] == "indexed"
+    assert status[JD_DOC_ID] == "indexed"
 
 
 def test_hash_file_created_after_indexing(tmp_path: Path, embed_fn) -> None:
@@ -93,9 +105,8 @@ def test_stored_hashes_match_files_after_indexing(tmp_path: Path, embed_fn) -> N
     run_indexing(settings, embed_fn)
 
     stored = json.loads(_hash_file_path(chroma_dir).read_text())
-    for source, filename in DOCUMENT_SOURCES.items():
-        expected = compute_file_hash(docs_dir / filename)
-        assert stored[source] == expected
+    assert stored[CV_DOC_ID] == compute_file_hash(docs_dir / "cvs" / "cv.md")
+    assert stored[JD_DOC_ID] == compute_file_hash(docs_dir / "job_descriptions" / "job_description.md")
 
 
 # ---------------------------------------------------------------------------
@@ -109,8 +120,8 @@ def test_unchanged_documents_are_skipped(tmp_path: Path, embed_fn) -> None:
 
     status = run_indexing(settings, embed_fn)  # second run, nothing changed
 
-    assert status["cv"] == "skipped"
-    assert status["job_description"] == "skipped"
+    assert status[CV_DOC_ID] == "skipped"
+    assert status[JD_DOC_ID] == "skipped"
 
 
 # ---------------------------------------------------------------------------
@@ -123,14 +134,14 @@ def test_changed_document_is_reindexed(tmp_path: Path, embed_fn) -> None:
     run_indexing(settings, embed_fn)
 
     # Update only cv.md.
-    (docs_dir / "cv.md").write_text(
+    (docs_dir / "cvs" / "cv.md").write_text(
         "# CV\n\n## Summary\n\nUpdated experience.", encoding="utf-8"
     )
 
     status = run_indexing(settings, embed_fn)
 
-    assert status["cv"] == "indexed"
-    assert status["job_description"] == "skipped"
+    assert status[CV_DOC_ID] == "indexed"
+    assert status[JD_DOC_ID] == "skipped"
 
 
 def test_reindex_replaces_old_chunks(tmp_path: Path, embed_fn) -> None:
@@ -138,15 +149,12 @@ def test_reindex_replaces_old_chunks(tmp_path: Path, embed_fn) -> None:
     _write_docs(docs_dir, cv_text="# CV\n\n## Summary\n\nOriginal content.")
     run_indexing(settings, embed_fn)
 
-    collection = get_collection(chroma_dir, settings.chroma_collection_name)
-    count_after_first = collection.count()
-
     # Replace cv.md with content that produces the same number of chunks.
     _write_docs(docs_dir, cv_text="# CV\n\n## Summary\n\nReplaced content.")
     run_indexing(settings, embed_fn)
 
-    # Verify the stored text is the new content.
-    results = collection.get(where={"source": "cv"}, include=["documents"])
+    collection = get_collection(chroma_dir, settings.chroma_collection_name)
+    results = collection.get(where={"document_id": CV_DOC_ID}, include=["documents"])
     assert any("Replaced content" in doc for doc in results["documents"])
     assert not any("Original content" in doc for doc in results["documents"])
 
@@ -157,35 +165,137 @@ def test_hash_updated_for_changed_document(tmp_path: Path, embed_fn) -> None:
     run_indexing(settings, embed_fn)
 
     new_cv_text = "# CV\n\n## Summary\n\nChanged."
-    (docs_dir / "cv.md").write_text(new_cv_text, encoding="utf-8")
+    cv_path = docs_dir / "cvs" / "cv.md"
+    cv_path.write_text(new_cv_text, encoding="utf-8")
     run_indexing(settings, embed_fn)
 
     stored = json.loads(_hash_file_path(chroma_dir).read_text())
-    assert stored["cv"] == compute_file_hash(docs_dir / "cv.md")
+    assert stored[CV_DOC_ID] == compute_file_hash(cv_path)
 
 
 # ---------------------------------------------------------------------------
-# run_indexing — missing documents
+# run_indexing — multiple documents of the same type
 # ---------------------------------------------------------------------------
 
-def test_missing_cv_raises_before_indexing(tmp_path: Path, embed_fn) -> None:
+def test_multiple_cvs_all_indexed(tmp_path: Path, embed_fn) -> None:
     settings, docs_dir, chroma_dir = _make_settings(tmp_path)
-    # Only create job_description.md.
-    (docs_dir / "job_description.md").write_text("# Job", encoding="utf-8")
+    cvs_dir = docs_dir / "cvs"
+    jds_dir = docs_dir / "job_descriptions"
+    cvs_dir.mkdir()
+    jds_dir.mkdir()
+    (cvs_dir / "cv_alice.md").write_text("# Alice\n\n## Summary\n\nFrontend engineer.", encoding="utf-8")
+    (cvs_dir / "cv_bob.md").write_text("# Bob\n\n## Summary\n\nBackend engineer.", encoding="utf-8")
+    (jds_dir / "jd.md").write_text("# Job\n\n## Requirements\n\nPython.", encoding="utf-8")
 
-    with pytest.raises(FileNotFoundError, match="cv.md"):
-        run_indexing(settings, embed_fn)
+    status = run_indexing(settings, embed_fn)
 
-    # Chroma directory must not have been created.
-    assert not chroma_dir.exists()
+    assert status["cvs/cv_alice"] == "indexed"
+    assert status["cvs/cv_bob"] == "indexed"
+    assert status["job_descriptions/jd"] == "indexed"
+    assert len(status) == 3
 
 
-def test_missing_jd_raises_before_indexing(tmp_path: Path, embed_fn) -> None:
+def test_selective_reindex_one_of_two_cvs(tmp_path: Path, embed_fn) -> None:
+    """Changing one of two CVs must re-index only that CV."""
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    cvs_dir = docs_dir / "cvs"
+    jds_dir = docs_dir / "job_descriptions"
+    cvs_dir.mkdir()
+    jds_dir.mkdir()
+    (cvs_dir / "cv_alice.md").write_text("# Alice\n\n## Summary\n\nFrontend.", encoding="utf-8")
+    (cvs_dir / "cv_bob.md").write_text("# Bob\n\n## Summary\n\nBackend.", encoding="utf-8")
+    (jds_dir / "jd.md").write_text("# Job\n\n## Requirements\n\nPython.", encoding="utf-8")
+    run_indexing(settings, embed_fn)
+
+    (cvs_dir / "cv_alice.md").write_text(
+        "# Alice\n\n## Summary\n\nFrontend and mobile.", encoding="utf-8"
+    )
+
+    status = run_indexing(settings, embed_fn)
+
+    assert status["cvs/cv_alice"] == "indexed"
+    assert status["cvs/cv_bob"] == "skipped"
+    assert status["job_descriptions/jd"] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# run_indexing — deleted documents
+# ---------------------------------------------------------------------------
+
+def test_deleted_document_removed_from_index(tmp_path: Path, embed_fn) -> None:
     settings, docs_dir, chroma_dir = _make_settings(tmp_path)
-    (docs_dir / "cv.md").write_text("# CV", encoding="utf-8")
+    cvs_dir = docs_dir / "cvs"
+    jds_dir = docs_dir / "job_descriptions"
+    cvs_dir.mkdir()
+    jds_dir.mkdir()
+    alice_path = cvs_dir / "cv_alice.md"
+    alice_path.write_text("# Alice\n\n## Summary\n\nFrontend.", encoding="utf-8")
+    (cvs_dir / "cv_bob.md").write_text("# Bob\n\n## Summary\n\nBackend.", encoding="utf-8")
+    (jds_dir / "jd.md").write_text("# Job\n\n## Requirements\n\nPython.", encoding="utf-8")
+    run_indexing(settings, embed_fn)
 
-    with pytest.raises(FileNotFoundError, match="job_description.md"):
-        run_indexing(settings, embed_fn)
+    # Delete Alice's CV.
+    alice_path.unlink()
+
+    status = run_indexing(settings, embed_fn)
+
+    assert status["cvs/cv_alice"] == "deleted"
+    assert status["cvs/cv_bob"] == "skipped"
+
+    # Chunks for the deleted document must be gone from Chroma.
+    collection = get_collection(chroma_dir, settings.chroma_collection_name)
+    remaining = collection.get(include=["metadatas"])
+    doc_ids = {m["document_id"] for m in remaining["metadatas"]}
+    assert "cvs/cv_alice" not in doc_ids
+
+
+def test_deleted_document_removed_from_hash_state(tmp_path: Path, embed_fn) -> None:
+    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    cvs_dir = docs_dir / "cvs"
+    jds_dir = docs_dir / "job_descriptions"
+    cvs_dir.mkdir()
+    jds_dir.mkdir()
+    alice_path = cvs_dir / "cv_alice.md"
+    alice_path.write_text("# Alice\n\n## Summary\n\nFrontend.", encoding="utf-8")
+    (jds_dir / "jd.md").write_text("# Job\n\n## Requirements\n\nPython.", encoding="utf-8")
+    run_indexing(settings, embed_fn)
+
+    alice_path.unlink()
+    run_indexing(settings, embed_fn)
+
+    stored = json.loads(_hash_file_path(chroma_dir).read_text())
+    assert "cvs/cv_alice" not in stored
+
+
+# ---------------------------------------------------------------------------
+# run_indexing — empty / no documents
+# ---------------------------------------------------------------------------
+
+def test_no_documents_returns_empty_status(tmp_path: Path, embed_fn) -> None:
+    """An empty documents directory is valid; run_indexing returns an empty status."""
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    # Create the subdirectory structure but leave them empty.
+    (docs_dir / "cvs").mkdir()
+    (docs_dir / "job_descriptions").mkdir()
+
+    status = run_indexing(settings, embed_fn)
+
+    assert status == {}
+
+
+def test_only_discovered_types_appear_in_status(tmp_path: Path, embed_fn) -> None:
+    """If only CV files are present, only CV entries appear in status."""
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    (docs_dir / "cvs").mkdir()
+    (docs_dir / "cvs" / "cv.md").write_text(
+        "# CV\n\n## Summary\n\nEngineer.", encoding="utf-8"
+    )
+    # No job_descriptions directory.
+
+    status = run_indexing(settings, embed_fn)
+
+    assert all(k.startswith("cvs/") or k.startswith("_") for k in status)
+    assert status[CV_DOC_ID] == "indexed"
 
 
 # ---------------------------------------------------------------------------
@@ -223,8 +333,8 @@ def test_chunker_version_change_triggers_reindex(
 
     status = run_indexing(settings, embed_fn)  # second run — files unchanged
 
-    assert status["cv"] == "indexed"
-    assert status["job_description"] == "indexed"
+    assert status[CV_DOC_ID] == "indexed"
+    assert status[JD_DOC_ID] == "indexed"
 
 
 def test_fingerprint_updated_after_version_change(
@@ -252,5 +362,5 @@ def test_no_reindex_when_fingerprint_and_docs_unchanged(
 
     status = run_indexing(settings, embed_fn)
 
-    assert status["cv"] == "skipped"
-    assert status["job_description"] == "skipped"
+    assert status[CV_DOC_ID] == "skipped"
+    assert status[JD_DOC_ID] == "skipped"

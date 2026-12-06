@@ -46,7 +46,8 @@ def index_documents(
         documents=texts,
         metadatas=[
             {
-                "source": c.source,
+                "document_type": c.document_type,
+                "document_id": c.document_id,
                 "section": c.section,
                 "chunk_index": c.chunk_index,
             }
@@ -56,10 +57,14 @@ def index_documents(
     logger.info("Indexed %d chunks into collection '%s'", len(chunks), collection.name)
 
 
-def delete_by_source(collection: Collection, source: str) -> None:
-    """Remove all chunks whose 'source' metadata matches the given value."""
-    collection.delete(where={"source": source})
-    logger.info("Deleted chunks for source '%s' from collection '%s'", source, collection.name)
+def delete_by_document_id(collection: Collection, document_id: str) -> None:
+    """Remove all chunks whose 'document_id' metadata matches the given value."""
+    collection.delete(where={"document_id": document_id})
+    logger.info(
+        "Deleted chunks for document_id '%s' from collection '%s'",
+        document_id,
+        collection.name,
+    )
 
 
 def retrieve(
@@ -67,20 +72,40 @@ def retrieve(
     query: str,
     embed_fn: EmbedFn,
     n_results: int = 5,
-    source_filter: str | None = None,
+    document_id_filter: str | None = None,
+    document_type_filter: str | None = None,
 ) -> list[dict]:
     """Return the top-n most relevant chunks for a query.
 
-    Each result is a dict with keys: text, source, section, chunk_index,
-    distance. Lower distance means more similar (cosine distance metric).
+    Each result is a dict with keys: text, document_type, document_id, section,
+    chunk_index, distance. Lower distance means more similar (cosine distance).
+
+    document_id_filter and document_type_filter may be supplied individually or
+    together. When both are given they are combined with AND logic.
     """
     query_embedding = embed_fn([query])[0]
 
-    where = {"source": source_filter} if source_filter else None
+    conditions = []
+    if document_id_filter is not None:
+        conditions.append({"document_id": document_id_filter})
+    if document_type_filter is not None:
+        conditions.append({"document_type": document_type_filter})
 
-    # Clamp n_results to the number of documents in the collection to avoid
-    # Chroma raising an error when the collection is smaller than n_results.
-    count = collection.count()
+    if len(conditions) == 0:
+        where = None
+    elif len(conditions) == 1:
+        where = conditions[0]
+    else:
+        where = {"$and": conditions}
+
+    # Clamp n_results to the actual number of matching documents. Using the
+    # total collection count when a filter is applied would overestimate and
+    # cause Chroma to raise an error on small filtered subsets.
+    if where is not None:
+        count = len(collection.get(where=where, include=["metadatas"])["ids"])
+    else:
+        count = collection.count()
+
     if count == 0:
         return []
     effective_n = min(n_results, count)
@@ -96,7 +121,8 @@ def retrieve(
     return [
         {
             "text": text,
-            "source": metadata["source"],
+            "document_type": metadata["document_type"],
+            "document_id": metadata["document_id"],
             "section": metadata["section"],
             "chunk_index": metadata["chunk_index"],
             "distance": distance,

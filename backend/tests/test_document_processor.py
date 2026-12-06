@@ -83,13 +83,14 @@ def test_chunks_have_required_metadata_fields(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(SIMPLE_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
 
     assert chunks, "Expected at least one chunk"
     for chunk in chunks:
         assert isinstance(chunk, Chunk)
-        assert chunk.id.startswith("cv-")
-        assert chunk.source == "cv"
+        assert chunk.id.startswith("cvs-cv-")
+        assert chunk.document_type == "cv"
+        assert chunk.document_id == "cvs/cv"
         assert isinstance(chunk.section, str)
         assert chunk.text.strip()
 
@@ -98,7 +99,7 @@ def test_chunk_indices_are_sequential(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(SIMPLE_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     indices = [c.chunk_index for c in chunks]
 
     assert indices == list(range(len(chunks)))
@@ -108,17 +109,29 @@ def test_ids_are_unique(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(SIMPLE_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     ids = [c.id for c in chunks]
 
     assert len(ids) == len(set(ids))
+
+
+def test_id_prefix_uses_document_id(tmp_path: Path) -> None:
+    """Chunk IDs must be prefixed with the document_id (slashes replaced by hyphens)."""
+    doc = tmp_path / "daniel_mercer_cv.md"
+    doc.write_text(SIMPLE_DOC, encoding="utf-8")
+
+    chunks = load_and_chunk(
+        doc, document_type="cv", document_id="cvs/daniel_mercer_cv"
+    )
+
+    assert all(c.id.startswith("cvs-daniel_mercer_cv-") for c in chunks)
 
 
 def test_section_heading_captured(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(SIMPLE_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     sections = {c.section for c in chunks}
 
     # With hierarchy, "Experience" only appears as part of deeper paths;
@@ -132,7 +145,7 @@ def test_heading_line_included_in_chunk_text(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(SIMPLE_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     for chunk in chunks:
         if chunk.section:
             # Every heading in the hierarchy path should appear in the chunk text.
@@ -150,7 +163,7 @@ def test_section_metadata_has_full_hierarchy(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(HIERARCHICAL_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     sections = {c.section for c in chunks}
 
     expected = (
@@ -164,7 +177,7 @@ def test_chunk_text_includes_all_ancestor_heading_lines(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(HIERARCHICAL_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     for chunk in chunks:
         for part in chunk.section.split(" > "):
             assert part in chunk.text, (
@@ -184,7 +197,7 @@ def test_heading_only_section_produces_no_chunk(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(doc_text, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     sections = {c.section for c in chunks}
 
     # Employment History alone has no body — must not appear as a leaf section.
@@ -198,7 +211,7 @@ def test_heading_level_demotion_clears_deeper_headings(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(CONSECUTIVE_HEADINGS_DOC, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     sections = {c.section for c in chunks}
 
     # Section B is at level 2; it must not carry Section A's child.
@@ -218,7 +231,7 @@ def test_all_subchunks_of_long_section_carry_hierarchy(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(doc_text, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     expected_section = "Professional Experience > Employment History > Role"
     role_chunks = [c for c in chunks if c.section == expected_section]
 
@@ -239,7 +252,7 @@ def test_long_section_produces_multiple_chunks(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(doc_text, encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     big_section_chunks = [c for c in chunks if "Big Section" in c.section]
 
     assert len(big_section_chunks) > 1
@@ -250,7 +263,7 @@ def test_long_section_chunks_overlap(tmp_path: Path) -> None:
     doc = tmp_path / "cv.md"
     doc.write_text(f"# Doc\n\n## S\n\n{long_body}", encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(doc, document_type="cv", document_id="cvs/cv")
     sub = [c for c in chunks if c.section == "Doc > S"]
 
     assert len(sub) >= 2
@@ -267,27 +280,42 @@ def test_long_section_chunks_overlap(tmp_path: Path) -> None:
 
 def test_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="missing.md"):
-        load_and_chunk(tmp_path / "missing.md")
+        load_and_chunk(
+            tmp_path / "missing.md",
+            document_type="cv",
+            document_id="cvs/missing",
+        )
 
 
 def test_document_with_no_headings(tmp_path: Path) -> None:
     doc = tmp_path / "job_description.md"
     doc.write_text("Plain text with no headings.", encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(
+        doc,
+        document_type="job_description",
+        document_id="job_descriptions/job_description",
+    )
 
     assert len(chunks) == 1
     assert chunks[0].section == ""
-    assert chunks[0].source == "job_description"
+    assert chunks[0].document_type == "job_description"
+    assert chunks[0].document_id == "job_descriptions/job_description"
 
 
-def test_source_derived_from_filename(tmp_path: Path) -> None:
-    doc = tmp_path / "job_description.md"
+def test_document_type_and_id_from_parameters(tmp_path: Path) -> None:
+    """document_type and document_id are taken from parameters, not derived from the path."""
+    doc = tmp_path / "some_file.md"
     doc.write_text("# Role\n\n## Requirements\n\nSomething.", encoding="utf-8")
 
-    chunks = load_and_chunk(doc)
+    chunks = load_and_chunk(
+        doc,
+        document_type="job_description",
+        document_id="job_descriptions/some_file",
+    )
 
-    assert all(c.source == "job_description" for c in chunks)
+    assert all(c.document_type == "job_description" for c in chunks)
+    assert all(c.document_id == "job_descriptions/some_file" for c in chunks)
 
 
 # ---------------------------------------------------------------------------
