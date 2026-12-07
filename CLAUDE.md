@@ -5,7 +5,7 @@
 - `backend/app/` — FastAPI application (`main.py`) and its modules
 - `backend/tests/` — pytest suites
 - `backend/scripts/smoke_test.py` — manual check against the real OpenAI API
-- `frontend/` — planned Next.js / React application (not yet built)
+- `frontend/` — Next.js / React application (scaffolding only; no interface yet)
 - `chroma_db/` — Chroma persistent storage (gitignored)
 
 ## Running locally
@@ -14,7 +14,36 @@
 # Backend (port 8000) — run from backend/
 uv sync
 uv run uvicorn app.main:app --reload --port 8000
+
+# Frontend (port 3000) — run from frontend/
+npm ci
+npm run dev
 ```
+
+## Frontend
+Next.js 16.5.0 (App Router), React, TypeScript. Requires Node 20.9 or later. Read
+`frontend/AGENTS.md` before writing frontend code.
+
+```text
+frontend/src/app/          layout, page, globals.css
+frontend/src/components/   UI components, each with its .module.css
+frontend/src/lib/          backend API calls (lib/api.ts)
+frontend/src/types/        shared types (types/index.ts)
+```
+
+```bash
+# From frontend/
+npm run lint
+npm run typecheck         # next typegen, then tsc --noEmit
+npm run build
+```
+
+- Plain CSS and CSS Modules. No Tailwind, UI framework, React Compiler or Cache Components.
+- Use npm and commit `package-lock.json`.
+- The browser calls FastAPI directly. The backend allows only the `http://localhost:3000`
+  origin, so other hosts or ports fail CORS.
+- Copy `frontend/.env.example` to `frontend/.env.local`. `NEXT_PUBLIC_API_URL` is fixed at
+  build time and public.
 
 ## Environment
 Copy `backend/.env.example` to `backend/.env` and set `OPENAI_API_KEY`.
