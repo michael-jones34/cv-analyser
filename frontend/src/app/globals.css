@@ -1,3 +1,18 @@
+:root {
+  --background: #f4f5f7;
+  --surface: #ffffff;
+  --text: #1c2430;
+  --muted: #55606e;
+  --border: #d9dde3;
+  --control-border: #868f9c;
+  --accent: #1f4e8c;
+  --accent-soft: #eaf1fa;
+  --danger: #8f1d1d;
+  --danger-soft: #fdf0f0;
+  --radius: 6px;
+  color-scheme: light;
+}
+
 *,
 *::before,
 *::after {
@@ -6,6 +21,73 @@
 
 body {
   margin: 0;
+  background: var(--background);
+  color: var(--text);
   font-family: system-ui, sans-serif;
   line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Shared by more than one component. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.button {
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.button-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.alert {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
+.alert p {
+  margin: 0 0 0.5rem;
+}
+
+.alert p:last-child {
+  margin-bottom: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

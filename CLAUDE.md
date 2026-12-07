@@ -5,7 +5,7 @@
 - `backend/app/` — FastAPI application (`main.py`) and its modules
 - `backend/tests/` — pytest suites
 - `backend/scripts/smoke_test.py` — manual check against the real OpenAI API
-- `frontend/` — Next.js / React application (scaffolding only; no interface yet)
+- `frontend/` — Next.js / React single-page interface
 - `chroma_db/` — Chroma persistent storage (gitignored)
 
 ## Running locally
@@ -39,6 +39,12 @@ npm run build
 ```
 
 - Plain CSS and CSS Modules. No Tailwind, UI framework, React Compiler or Cache Components.
+- Conversation state lives in `components/useConversation.ts`. Its first history entry is a
+  hidden analysis prompt: sent with every request, never displayed.
+- Start model calls from event handlers or callbacks, not directly from an effect: effects
+  run twice in development.
+- Replies are rendered with `react-markdown`, without raw HTML or images.
+- The CV is fixed to `cvs/daniel_mercer_cv`; job titles are derived from document IDs.
 - Use npm and commit `package-lock.json`.
 - The browser calls FastAPI directly. The backend allows only the `http://localhost:3000`
   origin, so other hosts or ports fail CORS.
