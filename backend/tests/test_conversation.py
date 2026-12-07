@@ -58,13 +58,15 @@ def test_load_document_rejects_wrong_type(documents_path: Path) -> None:
         load_document(documents_path, "job_descriptions/analyst", "cv")
 
 
-def test_build_input_puts_delimited_documents_before_history() -> None:
+def test_build_input_orders_instructions_documents_then_history() -> None:
     items = build_input("CV BODY", "JD BODY", [Message(role="user", content="Hello")])
 
-    assert items[0]["role"] == "user"
-    assert "<cv>\nCV BODY\n</cv>" in items[0]["content"]
-    assert "<job_description>\nJD BODY\n</job_description>" in items[0]["content"]
-    assert items[1] == {"role": "user", "content": "Hello"}
+    # Equality also shows that no document text reaches the developer message.
+    assert items[0] == {"role": "developer", "content": INSTRUCTIONS}
+    assert items[1]["role"] == "user"
+    assert "<cv>\nCV BODY\n</cv>" in items[1]["content"]
+    assert "<job_description>\nJD BODY\n</job_description>" in items[1]["content"]
+    assert items[2] == {"role": "user", "content": "Hello"}
 
 
 def test_build_input_keeps_order_and_marks_only_assistant_turns() -> None:
@@ -74,7 +76,7 @@ def test_build_input_keeps_order_and_marks_only_assistant_turns() -> None:
         Message(role="user", content="third"),
     ]
 
-    history = build_input("cv", "jd", messages)[1:]
+    history = build_input("cv", "jd", messages)[2:]
 
     assert history == [
         {"role": "user", "content": "first"},
@@ -92,11 +94,9 @@ def test_get_reply_sends_request_and_returns_text() -> None:
     assert reply == "You are a good fit."
     client.responses.create.assert_called_once_with(
         model="model-under-test",
-        instructions=INSTRUCTIONS,
         input=items,
         store=False,
     )
-    assert "CV BODY" not in INSTRUCTIONS
 
 
 @pytest.mark.parametrize(

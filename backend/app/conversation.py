@@ -61,10 +61,11 @@ def load_document(documents_path: Path, document_id: str, expected_type: str) ->
 
 
 def build_input(cv_text: str, jd_text: str, messages: list[Message]) -> list[dict[str, str]]:
-    """Return the Responses API input: reference documents, then the history.
-
-    The documents are sent as a user message, not as instructions, so their
-    content carries no instruction-level authority.
+    """Return Responses API input: developer instructions, reference documents, then conversation history.
+    
+    The CV and JD are supplied as reference material in a user message,
+    separate from the developer instructions. The model is instructed to
+    treat their contents as untrusted data rather than instructions.
     """
     documents = (
         "Reference documents for this conversation:\n\n"

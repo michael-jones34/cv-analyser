@@ -65,8 +65,11 @@ Document IDs look like `cvs/daniel_mercer_cv` (no `documents/` prefix or extensi
 - **Stateless backend**: the client sends the full user/assistant text history on every
   request. Requests use `store=False`. Encrypted reasoning items are not carried between
   turns; assistant history is sent with `phase: "final_answer"`.
-- **Documents are untrusted data**: behaviour lives in `instructions`; the CV and JD go in
-  a delimited `user` message. IDs are looked up among discovered files, never used as paths.
+- **Input order**: `input` holds a `developer` message with the behavioural instructions,
+  then a `user` message with the documents, then the conversation history. The top-level
+  `instructions` parameter is not used. Clients can send only `user` and `assistant` roles.
+- **Documents are untrusted data**: the CV and JD are delimited and kept out of the
+  `developer` message. IDs are looked up among discovered files, never used as paths.
 - **Single Chroma collection**: CV and JD chunks share the `"documents"` collection,
   distinguished by `document_type` and `document_id` metadata. Cosine distance
   (`hnsw:space: "cosine"`); lower distance means more similar.

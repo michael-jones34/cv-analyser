@@ -93,8 +93,9 @@ def test_chat_returns_reply_using_documents_and_configured_model(
     assert response.json() == {"reply": "A reply."}
     sent = openai_client.responses.create.call_args.kwargs
     assert sent["model"] == "model-under-test"
-    assert "Management accountant." in sent["input"][0]["content"]
-    assert "Budgeting." in sent["input"][0]["content"]
+    assert sent["input"][0]["role"] == "developer"
+    assert "Management accountant." in sent["input"][1]["content"]
+    assert "Budgeting." in sent["input"][1]["content"]
     assert sent["input"][-1] == {"role": "user", "content": "Am I a good fit?"}
 
 
