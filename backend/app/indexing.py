@@ -66,7 +66,7 @@ def _save_hashes(chroma_path: Path, hashes: dict[str, str]) -> None:
     )
 
 
-def _discover_documents(documents_path: Path) -> dict[str, tuple[str, Path]]:
+def discover_documents(documents_path: Path) -> dict[str, tuple[str, Path]]:
     """Discover Markdown files in cvs/ and job_descriptions/ subdirectories.
 
     Returns a dict mapping document_id to (document_type, path). Files outside
@@ -112,7 +112,7 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
     docs_path = settings.documents_path
     chroma_path = settings.chroma_path
 
-    discovered = _discover_documents(docs_path)
+    discovered = discover_documents(docs_path)
 
     stored_hashes = _load_stored_hashes(chroma_path)
     current_fingerprint = _compute_chunker_fingerprint(settings.embedding_model)

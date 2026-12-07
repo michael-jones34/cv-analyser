@@ -1,10 +1,11 @@
 # cv-analyser — Development Guide
 
 ## Project layout
-- `documents/` — source Markdown files (cv.md, job_description.md)
-- `backend/app/` — FastAPI application
+- `documents/cvs/`, `documents/job_descriptions/` — source Markdown files
+- `backend/app/` — FastAPI application (`main.py`) and its modules
 - `backend/tests/` — pytest suites
-- `frontend/src/` — Next.js / React application
+- `backend/scripts/smoke_test.py` — manual check against the real OpenAI API
+- `frontend/` — planned Next.js / React application (not yet built)
 - `chroma_db/` — Chroma persistent storage (gitignored)
 
 ## Running locally
@@ -13,14 +14,10 @@
 # Backend (port 8000) — run from backend/
 uv sync
 uv run uvicorn app.main:app --reload --port 8000
-
-# Frontend (port 3000) — run from frontend/
-npm install
-npm run dev
 ```
 
 ## Environment
-Copy `.env.example` to `backend/.env` and set `OPENAI_API_KEY`.
+Copy `backend/.env.example` to `backend/.env` and set `OPENAI_API_KEY`.
 All config is read via `backend/app/config.py` (pydantic-settings).
 Never hardcode secrets or commit `.env`.
 
@@ -41,40 +38,50 @@ Commit `uv.lock`. Do not commit `.venv/`.
 # From backend/
 uv run pytest
 uv run pytest -v
+uvx ruff check .          # lint (ruff is not a project dependency)
 ```
 
-Tests use Chroma EphemeralClient (in-memory). No OpenAI calls — embeddings are mocked.
+No test calls OpenAI: embeddings and model responses are mocked. API tests use
+`create_app(lifespan=None)` plus dependency overrides, so startup indexing does not run.
+Dependency overrides alone do not skip lifespan code.
 
 ## Indexing
-Documents are indexed at startup. `indexing.py` computes SHA-256 hashes of the source
-Markdown files and compares them against `chroma_db/.doc_hashes.json`. Only changed or
-new documents are re-indexed. To force a full re-index, delete `chroma_db/` and restart.
-To re-index without restarting: `POST http://localhost:8000/index`
+Documents are indexed at application startup. `indexing.py` computes SHA-256 hashes of the
+source Markdown files and compares them against `chroma_db/.doc_hashes.json`. Only changed
+or new documents are re-indexed. Restart after adding or editing documents. To force a full
+re-index, delete `chroma_db/` and restart.
+
+## API
+- `POST /shortlist` — `{cv_document_id}` → ranked job descriptions.
+- `POST /chat` — `{cv_document_id, jd_document_id, messages}` → `{reply}`.
+
+Document IDs look like `cvs/daniel_mercer_cv` (no `documents/` prefix or extension).
 
 ## Key design decisions
-- **SSE over WebSockets**: unidirectional stream from backend to browser.
-- **Stateless backend**: full conversation history is sent with every request.
-- **Single Chroma collection**: both CV and JD chunks share `"documents"` collection;
-  `source` metadata (`cv` / `job_description`) distinguishes them. Collection uses
-  cosine distance (`hnsw:space: "cosine"`).
-- **Distances, not scores**: Chroma returns distances. Lower = more similar. The debug
-  panel labels these as "distance" and does not convert them.
-- **OpenAI Agents SDK**: manages the tool-calling loop. `Runner.run_streamed()` +
-  `stream_events()` drives the SSE generator.
-- **Streaming separation**: `raw_response_event` / `ResponseTextDeltaEvent.delta` →
-  user-facing chat tokens. `run_item_stream_event` → debug panel only.
-- **Hash-based change detection**: `indexing.py` avoids stale embeddings when source
-  documents are edited, without requiring a full re-index on every startup.
+- **Full documents in context**: chat sends the whole CV and one JD. Chunks and embeddings
+  are used for shortlisting only; chat has no retrieval tool.
+- **Responses API, called directly**: no agent framework and no streaming. The model is
+  `Settings.chat_model`.
+- **Stateless backend**: the client sends the full user/assistant text history on every
+  request. Requests use `store=False`. Encrypted reasoning items are not carried between
+  turns; assistant history is sent with `phase: "final_answer"`.
+- **Documents are untrusted data**: behaviour lives in `instructions`; the CV and JD go in
+  a delimited `user` message. IDs are looked up among discovered files, never used as paths.
+- **Single Chroma collection**: CV and JD chunks share the `"documents"` collection,
+  distinguished by `document_type` and `document_id` metadata. Cosine distance
+  (`hnsw:space: "cosine"`); lower distance means more similar.
+- **Shortlist score**: a similarity ranking, not a suitability percentage.
+- **Hash-based change detection**: avoids stale embeddings without a full re-index on
+  every startup.
 
-## Agent behaviour
-The agent has access to a retrieval tool that searches the indexed CV and job description.
-It should use the tool when answering questions that depend on specific evidence from those
-documents — for example, what experience the candidate has, what a role requires, or how
-the two compare. It may answer general questions, clarify a previous explanation, or discuss
-concepts without retrieval when the source documents are not needed. It must never invent
-or paraphrase content as though it came from the documents when it did not.
+## Out of scope for the MVP
+Streaming, a conversation retrieval tool, agent frameworks, requirement extraction,
+authentication, a database and server-side conversation storage. Discuss before adding.
 
-The system prompt should reflect this policy explicitly.
+## Assistant behaviour
+The assistant helps the user understand their fit for a role, identify relevant experience
+and gaps, and prepare for interviews. It must never present invented content as though it
+came from the documents. The prompt is `INSTRUCTIONS` in `app/conversation.py`.
 
 ## Simplicity and scope discipline
 - Prefer the simplest implementation that meets the current requirements.

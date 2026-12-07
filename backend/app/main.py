@@ -1,0 +1,164 @@
+"""HTTP API: job shortlisting and conversation.
+
+Run with: uv run uvicorn app.main:app --reload --port 8000
+"""
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Annotated
+
+from chromadb import Collection
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from openai import OpenAI, OpenAIError
+from pydantic import BaseModel, Field, field_validator
+
+from .config import Settings
+from .conversation import (
+    DocumentNotFoundError,
+    Message,
+    ReplyError,
+    build_input,
+    get_reply,
+    load_document,
+)
+from .indexing import run_indexing
+from .shortlisting import rank_jobs_for_cv
+from .vector_store import get_collection, make_openai_embed_fn
+
+logger = logging.getLogger(__name__)
+
+FRONTEND_ORIGIN = "http://localhost:3000"
+# Upper bound on history length, so a request cannot grow without limit.
+MAX_MESSAGES = 40
+
+Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+
+
+class ShortlistRequest(BaseModel):
+    cv_document_id: str
+
+
+class Ranking(BaseModel):
+    document_id: str
+    score: float  # similarity used for ordering, not a suitability percentage
+
+
+class ShortlistResponse(BaseModel):
+    rankings: list[Ranking]
+
+
+class ChatRequest(BaseModel):
+    cv_document_id: str
+    jd_document_id: str
+    messages: list[Message] = Field(min_length=1, max_length=MAX_MESSAGES)
+
+    @field_validator("messages")
+    @classmethod
+    def last_message_is_from_user(cls, messages: list[Message]) -> list[Message]:
+        if messages and messages[-1].role != "user":
+            raise ValueError("the last message must have role 'user'")
+        return messages
+
+
+class ChatResponse(BaseModel):
+    reply: str
+
+
+@asynccontextmanager
+async def index_on_startup(app: FastAPI) -> AsyncIterator[None]:
+    """Create the shared resources and index new or changed documents."""
+    settings = Settings()
+    client = OpenAI(api_key=settings.openai_api_key)
+    embed_fn = make_openai_embed_fn(client, settings.embedding_model)
+
+    for document_id, outcome in run_indexing(settings, embed_fn).items():
+        logger.info("Indexing %s: %s", document_id, outcome)
+
+    app.state.settings = settings
+    app.state.openai_client = client
+    app.state.collection = get_collection(
+        settings.chroma_path, settings.chroma_collection_name
+    )
+    yield
+
+
+# Dependencies read what the lifespan created; tests override them.
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_openai_client(request: Request) -> OpenAI:
+    return request.app.state.openai_client
+
+
+def get_document_collection(request: Request) -> Collection:
+    return request.app.state.collection
+
+
+router = APIRouter()
+
+
+# Plain `def` endpoints: the Chroma and OpenAI calls block, so FastAPI runs
+# these in its threadpool.
+@router.post("/shortlist")
+def shortlist(
+    body: ShortlistRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    collection: Annotated[Collection, Depends(get_document_collection)],
+) -> ShortlistResponse:
+    try:
+        # Loaded only to reject unknown IDs and non-CV documents.
+        load_document(settings.documents_path, body.cv_document_id, "cv")
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    entries = rank_jobs_for_cv(collection, body.cv_document_id)
+    return ShortlistResponse(
+        rankings=[Ranking(document_id=e.document_id, score=e.score) for e in entries]
+    )
+
+
+@router.post("/chat")
+def chat(
+    body: ChatRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[OpenAI, Depends(get_openai_client)],
+) -> ChatResponse:
+    try:
+        cv_text = load_document(settings.documents_path, body.cv_document_id, "cv")
+        jd_text = load_document(
+            settings.documents_path, body.jd_document_id, "job_description"
+        )
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    input_items = build_input(cv_text, jd_text, body.messages)
+    try:
+        reply = get_reply(client, settings.chat_model, input_items)
+    except (OpenAIError, ReplyError) as exc:
+        # The cause is logged, not returned: API errors can include request details.
+        logger.exception("Chat request failed")
+        raise HTTPException(
+            status_code=502, detail="Could not get a reply from the model"
+        ) from exc
+    return ChatResponse(reply=reply)
+
+
+def create_app(lifespan: Lifespan | None = index_on_startup) -> FastAPI:
+    """Build the application. Pass lifespan=None to skip startup work in tests."""
+    app = FastAPI(title="Career Intelligence Assistant", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[FRONTEND_ORIGIN],
+        allow_methods=["POST"],
+        allow_headers=["Content-Type"],
+    )
+    app.include_router(router)
+    return app
+
+
+# uvicorn does not configure application loggers; without this, INFO is dropped.
+logging.basicConfig(level=logging.INFO)
+
+app = create_app()

@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     openai_api_key: str
     embedding_model: str = "text-embedding-3-small"
+    chat_model: str = "gpt-6-luna"
     chroma_path: Path = _REPO_ROOT / "chroma_db"
     chroma_collection_name: str = "documents"
     documents_path: Path = _REPO_ROOT / "documents"
