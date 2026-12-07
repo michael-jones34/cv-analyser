@@ -1,15 +1,26 @@
 :root {
-  --background: #f4f5f7;
-  --surface: #ffffff;
-  --text: #1c2430;
-  --muted: #55606e;
-  --border: #d9dde3;
-  --control-border: #868f9c;
-  --accent: #1f4e8c;
-  --accent-soft: #eaf1fa;
+  --background: #f5f1ea;
+  --surface: #fffdf9;
+  --ink: #16233a;
+  --ink-line: #3a4863;
+  --on-ink: #f5f1ea;
+  --on-ink-muted: #b8c1d3;
+  --muted: #545d70;
+  --border: #e1d9cb;
+  --control-border: #878070;
+  --accent: #0f665d;
+  --accent-soft: #e5f0ec;
+  --highlight: #c4703b;
+  --highlight-light: #eda772;
+  --highlight-ink: #8c4417;
+  --highlight-soft: #f9ecdd;
   --danger: #8f1d1d;
   --danger-soft: #fdf0f0;
-  --radius: 6px;
+  --radius: 4px;
+  --shadow: 0 1px 2px rgb(22 35 58 / 6%), 0 8px 24px -16px rgb(22 35 58 / 25%);
+  /* System fonts only: nothing is fetched from a font service. */
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua",
+    Georgia, serif;
   color-scheme: light;
 }
 
@@ -22,8 +33,8 @@
 body {
   margin: 0;
   background: var(--background);
-  color: var(--text);
-  font-family: system-ui, sans-serif;
+  color: var(--ink);
+  font-family: system-ui, "Segoe UI", sans-serif;
   line-height: 1.5;
 }
 
@@ -32,32 +43,37 @@ body {
   outline-offset: 2px;
 }
 
-/* Shared by more than one component. */
-.panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+/* Headings focused by script after a view change are not controls. */
+[tabindex="-1"]:focus {
+  outline: none;
 }
 
+/* Shared by more than one component. */
 .button {
-  padding: 0.5rem 0.875rem;
+  padding: 0.5rem 1rem;
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
   background: var(--surface);
-  color: var(--text);
+  color: var(--ink);
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.button:hover:enabled {
+  border-color: var(--ink);
 }
 
 .button-primary {
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;
+}
+
+.button-primary:hover:enabled {
+  border-color: var(--ink);
+  background: var(--ink);
 }
 
 .button:disabled {

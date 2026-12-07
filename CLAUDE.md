@@ -41,8 +41,10 @@ npm run build
 - Plain CSS and CSS Modules. No Tailwind, UI framework, React Compiler or Cache Components.
 - Conversation state lives in `components/useConversation.ts`. Its first history entry is a
   hidden analysis prompt: sent with every request, never displayed.
-- Start model calls from event handlers or callbacks, not directly from an effect: effects
-  run twice in development.
+- Page load calls `/shortlist` only. `/chat` is called only from a user action, never from
+  an effect: opening or refreshing the page must not use model credits.
+- Landing and analysis are two views of one page. Returning to the shortlist keeps the
+  conversation; reopening the same role does not request a new analysis.
 - Replies are rendered with `react-markdown`, without raw HTML or images.
 - The CV is fixed to `cvs/daniel_mercer_cv`; job titles are derived from document IDs.
 - Use npm and commit `package-lock.json`.

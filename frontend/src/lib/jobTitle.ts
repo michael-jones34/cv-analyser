@@ -7,3 +7,8 @@ export function jobTitle(documentId: string): string {
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
 }
+
+/** Position in the shortlist, from a zero-based index: "01". */
+export function formatRank(index: number): string {
+  return String(index + 1).padStart(2, "0");
+}

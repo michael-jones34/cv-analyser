@@ -81,27 +81,35 @@ export function ConversationPanel({
     send();
   }
 
+  // This view is only shown once a role has been chosen.
+  if (jobId === null) return null;
+
   return (
     <section
-      className={`panel ${styles.panel}`}
+      className={styles.panel}
       aria-labelledby="conversation-heading"
     >
       <header className={styles.header}>
         <div>
-          <h2 id="conversation-heading" className={styles.heading}>
-            {jobId ? jobTitle(jobId) : "Conversation"}
+          <p className={styles.eyebrow}>Career-fit analysis</p>
+          <h2
+            id="conversation-heading"
+            className={styles.heading}
+            tabIndex={-1}
+          >
+            {jobTitle(jobId)}
           </h2>
-          {jobId && (
-            <p className={styles.subheading}>
-              Analysis and chat about this role
-            </p>
-          )}
         </div>
-        {jobId && (
-          <button type="button" className="button" onClick={() => start(jobId)}>
-            Start again
-          </button>
-        )}
+        <button
+          type="button"
+          className="button"
+          onClick={(event) => {
+            // A double-click must not request the analysis twice.
+            if (event.detail <= 1) start(jobId);
+          }}
+        >
+          Start again
+        </button>
       </header>
 
       <div
@@ -111,11 +119,6 @@ export function ConversationPanel({
         aria-label="Conversation messages"
         tabIndex={0}
       >
-        {!jobId && (
-          <p className={styles.placeholder}>
-            An analysis appears here once a job is selected.
-          </p>
-        )}
         {messages.map((message, index) => (
           <Message key={index} {...message} />
         ))}
@@ -123,9 +126,21 @@ export function ConversationPanel({
           <Message role="user" content={pending} />
         )}
         {isLoading && (
-          <p role="status" className={styles.loading}>
-            {hasAnalysis ? "Writing a reply…" : "Analysing your CV for this role…"}
-          </p>
+          <div className={styles.loading}>
+            <p role="status">
+              {hasAnalysis
+                ? "Writing a reply…"
+                : "Reading your CV against this role. This can take a moment…"}
+            </p>
+            {!hasAnalysis && (
+              <div className={styles.skeleton} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -133,7 +148,7 @@ export function ConversationPanel({
         {error && (
           <div role="alert" className="alert">
             <p>{error}</p>
-            {jobId && !hasAnalysis && (
+            {!hasAnalysis && (
               <button
                 type="button"
                 className="button"
@@ -160,7 +175,7 @@ export function ConversationPanel({
                 id="message"
                 className={styles.input}
                 rows={2}
-                placeholder="Ask about your fit, gaps or interview preparation"
+                placeholder="Ask a follow-up question"
                 aria-describedby="message-hint"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
@@ -178,7 +193,10 @@ export function ConversationPanel({
                 Send
               </button>
             </div>
-            <p id="message-hint" className={styles.hint}>
+            <p
+              id="message-hint"
+              className={excess > 0 ? styles.warning : styles.hint}
+            >
               {excess > 0
                 ? `Message is ${excess.toLocaleString("en-GB")} characters over the ${MAX_MESSAGE_CHARS.toLocaleString("en-GB")} limit.`
                 : "Enter to send, Shift+Enter for a new line."}

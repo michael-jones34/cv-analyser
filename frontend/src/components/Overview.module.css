@@ -1,0 +1,240 @@
+.overview {
+  width: 100%;
+  max-width: 70rem;
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 3rem;
+}
+
+.hero {
+  display: grid;
+  gap: 1.75rem;
+  padding-bottom: 2rem;
+  margin-bottom: 2rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  color: var(--highlight-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.eyebrow::before {
+  content: "";
+  width: 2.5rem;
+  height: 3px;
+  background: var(--highlight);
+}
+
+.headline {
+  margin: 0 0 1rem;
+  font-family: var(--serif);
+  font-size: clamp(2.25rem, 3.8vw, 3.1rem);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.headline em {
+  color: var(--accent);
+}
+
+.lede {
+  max-width: 32rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.075rem;
+}
+
+.steps {
+  align-self: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  gap: 1rem;
+  padding: 0.625rem 0;
+}
+
+.steps li + li {
+  border-top: 1px solid var(--border);
+}
+
+.stepNumber {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  font-family: var(--serif);
+}
+
+.stepTitle {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.15rem;
+}
+
+.stepText {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.shortlistHeader {
+  display: grid;
+  gap: 0.75rem 2rem;
+  align-items: end;
+  margin-bottom: 1.25rem;
+}
+
+.heading {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 2rem;
+  font-weight: 400;
+}
+
+.caveat {
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border-left: 3px solid var(--highlight);
+  background: var(--highlight-soft);
+  font-size: 0.875rem;
+}
+
+.note {
+  margin: 0.75rem 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.list,
+.skeletons {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skeletons div {
+  height: 6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  opacity: 0.6;
+}
+
+/* Narrow screens: the rank and title lead, then score and action share a row. */
+.card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "rank role role"
+    "similarity similarity action";
+  align-items: center;
+  gap: 0.875rem 1rem;
+  padding: 1.125rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.card:first-child {
+  border-top: 3px solid var(--highlight);
+}
+
+.rank {
+  grid-area: rank;
+  color: var(--highlight-ink);
+  font-family: var(--serif);
+  font-size: 2.5rem;
+  line-height: 1;
+}
+
+.role {
+  grid-area: role;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.opened {
+  margin: 0.25rem 0 0;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.similarity {
+  grid-area: similarity;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.similarityLabel {
+  color: var(--muted);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.score {
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.action {
+  grid-area: action;
+  justify-self: end;
+}
+
+@media (min-width: 52rem) {
+  .overview {
+    padding: 2rem 2rem 3rem;
+  }
+
+  .hero {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 3rem;
+    padding-bottom: 1.5rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .shortlistHeader {
+    grid-template-columns: auto minmax(0, 34rem);
+    justify-content: space-between;
+  }
+
+  .card {
+    grid-template-columns: 4.5rem minmax(0, 1fr) 9rem 11rem;
+    grid-template-areas: "rank role similarity action";
+    padding: 0.75rem 1.5rem;
+  }
+
+  .similarity {
+    padding-left: 1.25rem;
+    border-left: 1px solid var(--border);
+  }
+}
