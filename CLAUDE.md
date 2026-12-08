@@ -20,6 +20,9 @@ npm ci
 npm run dev
 ```
 
+Or run both with Docker Compose (`compose.yaml`; see README.md). Never run
+`docker compose config` without `--quiet`: it prints the API key.
+
 ## Frontend
 Next.js 16.5.0 (App Router), React, TypeScript. Requires Node 20.9 or later. Read
 `frontend/AGENTS.md` before writing frontend code.

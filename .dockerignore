@@ -1,0 +1,11 @@
+# For the backend image, which is built from the repository root. Everything is
+# excluded unless listed, so secrets and local data cannot slip in.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app
+!documents
+
+**/__pycache__
+**/*.pyc
+**/.env*

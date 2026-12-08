@@ -1,0 +1,48 @@
+# Local demonstration setup. See "Running with Docker" in README.md.
+name: cv-analyser
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    # Supplies OPENAI_API_KEY at run time; it is never part of an image.
+    env_file: ./backend/.env
+    # Take precedence over env_file, so the database stays on the volume.
+    environment:
+      CHROMA_PATH: /data/chroma
+      DOCUMENTS_PATH: /app/documents
+    # Loopback only: the API has no authentication and chat costs money.
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - chroma_data:/data/chroma
+    # The server accepts requests only after startup indexing has finished.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Used by the browser, not between containers, hence localhost.
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  chroma_data:
