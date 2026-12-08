@@ -31,9 +31,9 @@ export function CareerAssistant() {
   useEffect(() => {
     const controller = new AbortController();
     fetchShortlist({ cv_document_id: CV_DOCUMENT_ID }, controller.signal).then(
-      ({ rankings }) => {
+      ({ rankings, cv_chunks: cvChunks }) => {
         if (controller.signal.aborted) return;
-        setShortlist({ status: "ready", rankings });
+        setShortlist({ status: "ready", rankings, cvChunks });
       },
       (error: Error) => {
         if (controller.signal.aborted) return;

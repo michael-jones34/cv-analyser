@@ -189,7 +189,13 @@
   grid-area: similarity;
   display: flex;
   flex-direction: column;
+}
+
+.reading {
+  display: flex;
+  flex-direction: column;
   margin: 0;
+  line-height: 1.2;
 }
 
 .similarityLabel {
@@ -228,9 +234,9 @@
   }
 
   .card {
-    grid-template-columns: 4.5rem minmax(0, 1fr) 9rem 11rem;
+    grid-template-columns: 4.5rem minmax(0, 1fr) 13rem 11rem;
     grid-template-areas: "rank role similarity action";
-    padding: 0.75rem 1.5rem;
+    padding: 0.625rem 1.5rem;
   }
 
   .similarity {

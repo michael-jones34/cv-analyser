@@ -135,26 +135,35 @@ def retrieve(
     ]
 
 
-def get_chunk_embeddings(
-    collection: Collection,
-    document_id: str,
-) -> list[tuple[str, list[float]]]:
-    """Return (chunk_id, embedding) pairs for all chunks of a document.
+def get_document_chunks(collection: Collection, document_id: str) -> list[dict]:
+    """Return every stored chunk of a document, with its embedding.
 
+    Each dict has: id, embedding, text, section, chunk_index. One read supplies
+    both the vectors used for scoring and the text used to explain it.
     Returns an empty list when the document has no chunks in the collection.
-    Does not call any external API — the vectors are read from Chroma's store.
+    Does not call any external API.
     """
     result = collection.get(
         where={"document_id": document_id},
-        include=["embeddings"],
+        include=["embeddings", "documents", "metadatas"],
     )
     if not result["ids"]:
         return []
-    # Chroma may return numpy arrays; convert to plain Python lists so callers
-    # receive the type declared in the signature.
+    # Chroma may return numpy arrays; convert to plain Python lists.
     return [
-        (chunk_id, emb.tolist() if hasattr(emb, "tolist") else list(emb))
-        for chunk_id, emb in zip(result["ids"], result["embeddings"])
+        {
+            "id": chunk_id,
+            "embedding": emb.tolist() if hasattr(emb, "tolist") else list(emb),
+            "text": text,
+            "section": metadata["section"],
+            "chunk_index": metadata["chunk_index"],
+        }
+        for chunk_id, emb, text, metadata in zip(
+            result["ids"],
+            result["embeddings"],
+            result["documents"],
+            result["metadatas"],
+        )
     ]
 
 

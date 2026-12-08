@@ -3,7 +3,7 @@ from chromadb import Collection
 from app.document_processor import Chunk
 from app.vector_store import (
     delete_by_document_id,
-    get_chunk_embeddings,
+    get_document_chunks,
     index_documents,
     query_by_embeddings,
     retrieve,
@@ -166,35 +166,29 @@ def test_retrieve_n_results_clamped_to_filtered_size(collection: Collection, emb
 
 
 # ---------------------------------------------------------------------------
-# get_chunk_embeddings
+# get_document_chunks
 # ---------------------------------------------------------------------------
 
-def test_get_chunk_embeddings_returns_id_and_vector_pairs(collection: Collection, embed_fn) -> None:
-    index_documents(collection, CV_CHUNKS, embed_fn)
-    pairs = get_chunk_embeddings(collection, "cvs/cv")
-
-    assert len(pairs) == 2
-    for chunk_id, embedding in pairs:
-        assert isinstance(chunk_id, str)
-        assert isinstance(embedding, list)
-        assert all(isinstance(v, float) for v in embedding)
-
-
-def test_get_chunk_embeddings_preserves_chunk_ids(collection: Collection, embed_fn) -> None:
-    index_documents(collection, CV_CHUNKS, embed_fn)
-    pairs = get_chunk_embeddings(collection, "cvs/cv")
-    ids = {chunk_id for chunk_id, _ in pairs}
-
-    assert ids == {"cvs-cv-0", "cvs-cv-1"}
-
-
-def test_get_chunk_embeddings_returns_empty_for_unknown_document_id(
+def test_get_document_chunks_returns_vector_text_and_metadata(
     collection: Collection, embed_fn
 ) -> None:
     index_documents(collection, CV_CHUNKS, embed_fn)
-    pairs = get_chunk_embeddings(collection, "cvs/nonexistent")
+    chunks = get_document_chunks(collection, "cvs/cv")
 
-    assert pairs == []
+    stored = {c.id: (c.text, c.section, c.chunk_index) for c in CV_CHUNKS}
+    assert {
+        c["id"]: (c["text"], c["section"], c["chunk_index"]) for c in chunks
+    } == stored
+    for chunk in chunks:
+        assert all(isinstance(v, float) for v in chunk["embedding"])
+
+
+def test_get_document_chunks_returns_empty_for_unknown_document_id(
+    collection: Collection, embed_fn
+) -> None:
+    index_documents(collection, CV_CHUNKS, embed_fn)
+
+    assert get_document_chunks(collection, "cvs/nonexistent") == []
 
 
 # ---------------------------------------------------------------------------

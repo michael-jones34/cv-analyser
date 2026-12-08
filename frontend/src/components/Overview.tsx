@@ -1,12 +1,13 @@
 import { formatRank, jobTitle } from "@/lib/jobTitle";
-import type { Ranking } from "@/types";
+import type { CvChunk, Ranking } from "@/types";
 
 import styles from "./Overview.module.css";
+import { ScoreBreakdown } from "./ScoreBreakdown";
 
 export type ShortlistState =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; rankings: Ranking[] };
+  | { status: "ready"; rankings: Ranking[]; cvChunks: CvChunk[] };
 
 const STEPS = [
   {
@@ -110,7 +111,8 @@ export function Overview({ shortlist, openedJobId, onSelect, onRetry }: Props) {
         {shortlist.status === "ready" && shortlist.rankings.length > 0 && (
           <>
             <ol className={styles.list}>
-              {shortlist.rankings.map(({ document_id, score }, index) => {
+              {shortlist.rankings.map((ranking, index) => {
+                const { document_id, score } = ranking;
                 const isOpened = document_id === openedJobId;
                 const title = jobTitle(document_id);
                 return (
@@ -129,12 +131,18 @@ export function Overview({ shortlist, openedJobId, onSelect, onRetry }: Props) {
                         <p className={styles.opened}>Conversation in progress</p>
                       )}
                     </div>
-                    <p className={styles.similarity}>
-                      <span className={styles.similarityLabel}>
-                        Similarity score
-                      </span>{" "}
-                      <span className={styles.score}>{score.toFixed(2)}</span>
-                    </p>
+                    <div className={styles.similarity}>
+                      <p className={styles.reading}>
+                        <span className={styles.similarityLabel}>
+                          Similarity score
+                        </span>{" "}
+                        <span className={styles.score}>{score.toFixed(2)}</span>
+                      </p>
+                      <ScoreBreakdown
+                        ranking={ranking}
+                        cvChunks={shortlist.cvChunks}
+                      />
+                    </div>
                     <button
                       type="button"
                       className={`button button-primary ${styles.action}`}

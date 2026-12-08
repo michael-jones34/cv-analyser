@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from chromadb import Collection
 
-from .vector_store import get_chunk_embeddings, query_by_embeddings
+from .vector_store import get_document_chunks, query_by_embeddings
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +15,8 @@ class MatchDetail:
     jd_chunk_id: str
     distance: float       # original cosine distance from Chroma
     similarity: float     # max(0.0, 1.0 - distance) — the contribution used in scoring
+    jd_section: str
+    jd_text: str
 
 
 @dataclass
@@ -28,6 +30,22 @@ class ShortlistEntry:
     # zero implicitly and are not represented here.
 
 
+@dataclass
+class CvChunk:
+    """A CV chunk that took part in scoring."""
+    chunk_id: str
+    chunk_index: int
+    section: str
+    text: str
+
+
+@dataclass
+class Shortlist:
+    """The ranking together with every CV chunk it was calculated from."""
+    cv_chunks: list[CvChunk]  # in scoring order; its length is the score divisor
+    entries: list[ShortlistEntry]
+
+
 def _aggregate_scores(
     cv_chunk_ids: list[str],
     per_chunk_results: list[list[dict]],
@@ -35,7 +53,8 @@ def _aggregate_scores(
     """Pure aggregation logic — no Chroma calls. Independently testable.
 
     cv_chunk_ids[i] is the chunk ID corresponding to per_chunk_results[i].
-    Each result dict must have: id (JD chunk ID), document_id, distance.
+    Each result dict must have: id (JD chunk ID), document_id, distance,
+    section, text.
 
     For each CV chunk's results:
       - Group by JD document_id.
@@ -66,6 +85,8 @@ def _aggregate_scores(
                     jd_chunk_id=result["id"],
                     distance=result["distance"],
                     similarity=similarity,
+                    jd_section=result["section"],
+                    jd_text=result["text"],
                 )
 
         for jd_id, match in best_per_jd.items():
@@ -88,27 +109,27 @@ def _aggregate_scores(
     return entries
 
 
-def rank_jobs_for_cv(
+def build_shortlist(
     collection: Collection,
     cv_document_id: str,
     n_jd_results: int = 5,
-) -> list[ShortlistEntry]:
+) -> Shortlist:
     """Rank all indexed job descriptions by semantic similarity to a CV.
 
     Retrieves the CV's stored chunk embeddings directly from Chroma — no
     embedding API calls are made. All CV chunk embeddings are sent to Chroma
     in a single batch query filtered to document_type="job_description".
 
-    Returns a ShortlistEntry list sorted descending by score, or an empty list
-    when the CV has no chunks in the collection or no JDs are indexed.
+    Entries are sorted descending by score. They are empty when the CV has no
+    chunks in the collection or no JDs are indexed.
     """
-    cv_chunks = get_chunk_embeddings(collection, cv_document_id)
+    cv_chunks = get_document_chunks(collection, cv_document_id)
     if not cv_chunks:
         logger.info("No chunks found for CV '%s'; returning empty shortlist.", cv_document_id)
-        return []
+        return Shortlist(cv_chunks=[], entries=[])
 
-    cv_chunk_ids = [chunk_id for chunk_id, _ in cv_chunks]
-    cv_embeddings = [embedding for _, embedding in cv_chunks]
+    cv_chunk_ids = [chunk["id"] for chunk in cv_chunks]
+    cv_embeddings = [chunk["embedding"] for chunk in cv_chunks]
 
     logger.info(
         "Shortlisting: querying %d CV chunk embeddings against JDs in '%s'.",
@@ -129,4 +150,24 @@ def rank_jobs_for_cv(
         len(entries),
         cv_document_id,
     )
-    return entries
+    return Shortlist(
+        cv_chunks=[
+            CvChunk(
+                chunk_id=chunk["id"],
+                chunk_index=chunk["chunk_index"],
+                section=chunk["section"],
+                text=chunk["text"],
+            )
+            for chunk in cv_chunks
+        ],
+        entries=entries,
+    )
+
+
+def rank_jobs_for_cv(
+    collection: Collection,
+    cv_document_id: str,
+    n_jd_results: int = 5,
+) -> list[ShortlistEntry]:
+    """Return only the ranked entries of build_shortlist."""
+    return build_shortlist(collection, cv_document_id, n_jd_results).entries

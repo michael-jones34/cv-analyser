@@ -5,6 +5,7 @@ Run with: uv run uvicorn app.main:app --reload --port 8000
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import asdict
 from typing import Annotated
 
 from chromadb import Collection
@@ -23,7 +24,7 @@ from .conversation import (
     load_document,
 )
 from .indexing import run_indexing
-from .shortlisting import rank_jobs_for_cv
+from .shortlisting import MatchDetail, build_shortlist
 from .vector_store import get_collection, make_openai_embed_fn
 
 logger = logging.getLogger(__name__)
@@ -39,12 +40,35 @@ class ShortlistRequest(BaseModel):
     cv_document_id: str
 
 
+class CvChunk(BaseModel):
+    chunk_id: str
+    chunk_index: int
+    section: str
+    text: str
+
+
+class Match(BaseModel):
+    jd_chunk_id: str
+    section: str
+    text: str
+    distance: float
+    similarity: float
+
+
+class BreakdownEntry(BaseModel):
+    cv_chunk_id: str
+    contribution: float  # the match's similarity, or 0 without a match
+    match: Match | None
+
+
 class Ranking(BaseModel):
     document_id: str
     score: float  # similarity used for ordering, not a suitability percentage
+    breakdown: list[BreakdownEntry]  # one per CV chunk, in cv_chunks order
 
 
 class ShortlistResponse(BaseModel):
+    cv_chunks: list[CvChunk]
     rankings: list[Ranking]
 
 
@@ -96,6 +120,32 @@ def get_document_collection(request: Request) -> Collection:
     return request.app.state.collection
 
 
+def breakdown_for(
+    cv_chunk_ids: list[str], matches: list[MatchDetail]
+) -> list[BreakdownEntry]:
+    """Pair every CV chunk with its match for one job, or with nothing."""
+    by_cv_chunk = {match.cv_chunk_id: match for match in matches}
+    breakdown = []
+    for cv_chunk_id in cv_chunk_ids:
+        found = by_cv_chunk.get(cv_chunk_id)
+        breakdown.append(
+            BreakdownEntry(
+                cv_chunk_id=cv_chunk_id,
+                contribution=found.similarity if found else 0.0,
+                match=Match(
+                    jd_chunk_id=found.jd_chunk_id,
+                    section=found.jd_section,
+                    text=found.jd_text,
+                    distance=found.distance,
+                    similarity=found.similarity,
+                )
+                if found
+                else None,
+            )
+        )
+    return breakdown
+
+
 router = APIRouter()
 
 
@@ -113,9 +163,18 @@ def shortlist(
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    entries = rank_jobs_for_cv(collection, body.cv_document_id)
+    result = build_shortlist(collection, body.cv_document_id)
+    cv_chunk_ids = [chunk.chunk_id for chunk in result.cv_chunks]
     return ShortlistResponse(
-        rankings=[Ranking(document_id=e.document_id, score=e.score) for e in entries]
+        cv_chunks=[CvChunk(**asdict(chunk)) for chunk in result.cv_chunks],
+        rankings=[
+            Ranking(
+                document_id=entry.document_id,
+                score=entry.score,
+                breakdown=breakdown_for(cv_chunk_ids, entry.matches),
+            )
+            for entry in result.entries
+        ],
     )
 
 

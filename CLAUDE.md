@@ -92,7 +92,9 @@ or new documents are re-indexed. Restart after adding or editing documents. To f
 re-index, delete `chroma_db/` and restart.
 
 ## API
-- `POST /shortlist` — `{cv_document_id}` → ranked job descriptions.
+- `POST /shortlist` — `{cv_document_id}` → `{cv_chunks, rankings}`: ranked job
+  descriptions, each with a `breakdown` of one entry per CV chunk (`match` is null and
+  `contribution` 0 when nothing was retrieved). Contributions ÷ chunk count = `score`.
 - `POST /chat` — `{cv_document_id, jd_document_id, messages}` → `{reply}`.
 
 Document IDs look like `cvs/daniel_mercer_cv` (no `documents/` prefix or extension).
