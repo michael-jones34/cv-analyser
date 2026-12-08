@@ -3,6 +3,7 @@
 Run with: uv run uvicorn app.main:app --reload --port 8000
 """
 import logging
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import asdict
@@ -70,6 +71,12 @@ class Ranking(BaseModel):
 class ShortlistResponse(BaseModel):
     cv_chunks: list[CvChunk]
     rankings: list[Ranking]
+
+
+class SourceDocument(BaseModel):
+    document_id: str
+    title: str
+    content: str  # the whole Markdown file, not reassembled from chunks
 
 
 class ChatRequest(BaseModel):
@@ -146,6 +153,14 @@ def breakdown_for(
     return breakdown
 
 
+def document_title(document_id: str, content: str) -> str:
+    """The document's first top-level heading, else its file name."""
+    heading = re.search(r"^#[ \t]+(.+)$", content, re.MULTILINE)
+    if heading is None:
+        return document_id.split("/")[-1]
+    return heading.group(1).removeprefix("Job Description:").strip()
+
+
 router = APIRouter()
 
 
@@ -175,6 +190,23 @@ def shortlist(
             )
             for entry in result.entries
         ],
+    )
+
+
+# A query parameter, because document IDs contain "/".
+@router.get("/documents")
+def source_document(
+    document_id: str,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> SourceDocument:
+    try:
+        content = load_document(settings.documents_path, document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return SourceDocument(
+        document_id=document_id,
+        title=document_title(document_id, content),
+        content=content,
     )
 
 
@@ -210,7 +242,7 @@ def create_app(lifespan: Lifespan | None = index_on_startup) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[FRONTEND_ORIGIN],
-        allow_methods=["POST"],
+        allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
     app.include_router(router)

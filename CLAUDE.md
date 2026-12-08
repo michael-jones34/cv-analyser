@@ -48,7 +48,8 @@ npm run build
   an effect: opening or refreshing the page must not use model credits.
 - Landing and analysis are two views of one page. Returning to the shortlist keeps the
   conversation; reopening the same role does not request a new analysis.
-- Replies are rendered with `react-markdown`, without raw HTML or images.
+- Replies and source documents are rendered with `react-markdown`, without raw HTML or
+  images. Dialogs use `components/Modal.tsx`.
 - The CV is fixed to `cvs/daniel_mercer_cv`; job titles are derived from document IDs.
 - Use npm and commit `package-lock.json`.
 - The browser calls FastAPI directly. The backend allows only the `http://localhost:3000`
@@ -96,6 +97,8 @@ re-index, delete `chroma_db/` and restart.
   descriptions, each with a `breakdown` of one entry per CV chunk (`match` is null and
   `contribution` 0 when nothing was retrieved). Contributions ÷ chunk count = `score`.
 - `POST /chat` — `{cv_document_id, jd_document_id, messages}` → `{reply}`.
+
+- `GET /documents?document_id=…` → `{document_id, title, content}`: the original Markdown.
 
 Document IDs look like `cvs/daniel_mercer_cv` (no `documents/` prefix or extension).
 

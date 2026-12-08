@@ -79,6 +79,7 @@ export function CareerAssistant() {
 
   return (
     <Overview
+      cvDocumentId={CV_DOCUMENT_ID}
       shortlist={shortlist}
       openedJobId={openedJobId}
       onSelect={openJob}

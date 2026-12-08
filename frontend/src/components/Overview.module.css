@@ -53,6 +53,10 @@
   font-size: 1.075rem;
 }
 
+.viewCv {
+  margin-top: 1rem;
+}
+
 .steps {
   align-self: center;
   margin: 0;

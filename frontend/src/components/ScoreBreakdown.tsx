@@ -1,8 +1,9 @@
-import { useId, useRef } from "react";
+import { useRef } from "react";
 
 import { jobTitle } from "@/lib/jobTitle";
 import type { BreakdownEntry, CvChunk, Ranking } from "@/types";
 
+import { Modal } from "./Modal";
 import styles from "./ScoreBreakdown.module.css";
 
 // Rounding happens here only; the API sends unrounded values.
@@ -93,7 +94,6 @@ interface Props {
 
 export function ScoreBreakdown({ ranking, cvChunks }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
   const title = jobTitle(ranking.document_id);
 
   const entries = new Map(
@@ -109,7 +109,7 @@ export function ScoreBreakdown({ ranking, cvChunks }: Props) {
     <>
       <button
         type="button"
-        className={styles.trigger}
+        className="link-button"
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
@@ -117,57 +117,41 @@ export function ScoreBreakdown({ ranking, cvChunks }: Props) {
         <span className="visually-hidden">: {title}</span>
       </button>
 
-      {/* A modal dialog closes on Escape and returns focus to the button. */}
-      <dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId}>
-        <header className={styles.header}>
-          <div>
-            <p className={styles.eyebrow}>How this score was calculated</p>
-            <h2 id={titleId} className={styles.title}>
-              {title}
-            </h2>
-          </div>
-          <form method="dialog">
-            <button className="button">Close</button>
-          </form>
-        </header>
+      <Modal ref={dialog} eyebrow="How this score was calculated" title={title}>
+        <p className={styles.calculation}>
+          {format(sum)} <span>sum of contributions</span> ÷ {cvChunks.length}{" "}
+          <span>CV chunks</span> = <strong>{format(ranking.score)}</strong>{" "}
+          <span>similarity score</span>
+        </p>
+        <p className={styles.counts}>
+          {matched} matched · {cvChunks.length - matched} with no match
+          retrieved
+        </p>
+        {/* The limit of five is n_jd_results in backend shortlisting.py. */}
+        <p className={styles.method}>
+          For each CV chunk, the five closest job description chunks are
+          retrieved across all jobs combined, not five per job. The closest of
+          those from this job counts, as 1 minus its cosine distance (never
+          below zero); a chunk with none counts as zero. This is textual
+          similarity, not a percentage or a probability of suitability. Values
+          are rounded to four decimal places.
+        </p>
 
-        {/* Focusable so that it can be scrolled from the keyboard. */}
-        <div className={styles.body} tabIndex={0}>
-          <p className={styles.calculation}>
-            {format(sum)} <span>sum of contributions</span> ÷ {cvChunks.length}{" "}
-            <span>CV chunks</span> = <strong>{format(ranking.score)}</strong>{" "}
-            <span>similarity score</span>
-          </p>
-          <p className={styles.counts}>
-            {matched} matched · {cvChunks.length - matched} with no match
-            retrieved
-          </p>
-          {/* The limit of five is n_jd_results in backend shortlisting.py. */}
-          <p className={styles.method}>
-            For each CV chunk, the five closest job description chunks are
-            retrieved across all jobs combined, not five per job. The closest of
-            those from this job counts, as 1 minus its cosine distance (never
-            below zero); a chunk with none counts as zero. This is textual
-            similarity, not a percentage or a probability of suitability. Values
-            are rounded to four decimal places.
-          </p>
-
-          <p className={styles.columns} aria-hidden="true">
-            <span>CV section → closest section of this job</span>
-            <span>Contribution</span>
-          </p>
-          <ol className={styles.list}>
-            {cvChunks.map((chunk) => {
-              const entry = entries.get(chunk.chunk_id);
-              return (
-                entry && (
-                  <ChunkRow key={chunk.chunk_id} chunk={chunk} entry={entry} />
-                )
-              );
-            })}
-          </ol>
-        </div>
-      </dialog>
+        <p className={styles.columns} aria-hidden="true">
+          <span>CV section → closest section of this job</span>
+          <span>Contribution</span>
+        </p>
+        <ol className={styles.list}>
+          {cvChunks.map((chunk) => {
+            const entry = entries.get(chunk.chunk_id);
+            return (
+              entry && (
+                <ChunkRow key={chunk.chunk_id} chunk={chunk} entry={entry} />
+              )
+            );
+          })}
+        </ol>
+      </Modal>
     </>
   );
 }

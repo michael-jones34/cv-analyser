@@ -39,6 +39,13 @@ export interface ShortlistResponse {
   rankings: Ranking[];
 }
 
+export interface SourceDocument {
+  document_id: string;
+  title: string;
+  /** The complete Markdown source. */
+  content: string;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;

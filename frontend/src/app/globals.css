@@ -81,6 +81,26 @@ body {
   cursor: not-allowed;
 }
 
+/* A button that reads as a link, for secondary actions. */
+.link-button {
+  align-self: flex-start;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: var(--ink);
+}
+
 .alert {
   margin-bottom: 0.75rem;
   padding: 0.75rem;

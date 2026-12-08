@@ -3,6 +3,7 @@ import type {
   ChatResponse,
   ShortlistRequest,
   ShortlistResponse,
+  SourceDocument,
 } from "@/types";
 
 // Referenced in full so that Next.js can inline it at build time.
@@ -30,19 +31,10 @@ async function errorMessage(response: Response): Promise<string> {
   return fallback;
 }
 
-async function post<T>(
-  path: string,
-  body: ShortlistRequest | ChatRequest,
-  signal?: AbortSignal,
-): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    });
+    response = await fetch(`${API_URL}${path}`, init);
   } catch (cause) {
     // Network and CORS failures look the same to the browser.
     throw new Error(
@@ -52,6 +44,24 @@ async function post<T>(
   }
   if (!response.ok) throw new Error(await errorMessage(response));
   return (await response.json()) as T;
+}
+
+function post<T>(
+  path: string,
+  body: ShortlistRequest | ChatRequest,
+  signal?: AbortSignal,
+): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export function fetchDocument(documentId: string): Promise<SourceDocument> {
+  const query = new URLSearchParams({ document_id: documentId });
+  return request<SourceDocument>(`/documents?${query}`);
 }
 
 export function fetchShortlist(

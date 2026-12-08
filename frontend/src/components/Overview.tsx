@@ -1,6 +1,7 @@
 import { formatRank, jobTitle } from "@/lib/jobTitle";
 import type { CvChunk, Ranking } from "@/types";
 
+import { DocumentViewer } from "./DocumentViewer";
 import styles from "./Overview.module.css";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 
@@ -25,6 +26,7 @@ const STEPS = [
 ];
 
 interface Props {
+  cvDocumentId: string;
   shortlist: ShortlistState;
   /** The role with a conversation that can be resumed. */
   openedJobId: string | null;
@@ -32,7 +34,13 @@ interface Props {
   onRetry: () => void;
 }
 
-export function Overview({ shortlist, openedJobId, onSelect, onRetry }: Props) {
+export function Overview({
+  cvDocumentId,
+  shortlist,
+  openedJobId,
+  onSelect,
+  onRetry,
+}: Props) {
   return (
     <main className={styles.overview}>
       <section className={styles.hero} aria-labelledby="intro-heading">
@@ -45,6 +53,13 @@ export function Overview({ shortlist, openedJobId, onSelect, onRetry }: Props) {
             An evidence-based reading of your CV against real job descriptions,
             so you know what to lead with and what to work on.
           </p>
+          <DocumentViewer
+            documentId={cvDocumentId}
+            kind="CV"
+            fallbackTitle="Your CV"
+            label="View CV"
+            triggerClassName={`button ${styles.viewCv}`}
+          />
         </div>
         <ol className={styles.steps} aria-label="How it works">
           {STEPS.map((step, index) => (
@@ -130,6 +145,14 @@ export function Overview({ shortlist, openedJobId, onSelect, onRetry }: Props) {
                       {isOpened && (
                         <p className={styles.opened}>Conversation in progress</p>
                       )}
+                      <DocumentViewer
+                        documentId={document_id}
+                        kind="Job description"
+                        fallbackTitle={title}
+                        label="View job description"
+                        context={title}
+                        triggerClassName="link-button"
+                      />
                     </div>
                     <div className={styles.similarity}>
                       <p className={styles.reading}>

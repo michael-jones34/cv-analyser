@@ -48,15 +48,21 @@ class ReplyError(Exception):
     """The model did not return a complete text reply."""
 
 
-def load_document(documents_path: Path, document_id: str, expected_type: str) -> str:
+def load_document(
+    documents_path: Path, document_id: str, expected_type: str | None = None
+) -> str:
     """Return the full Markdown of a discovered document.
+
+    Without expected_type, a document of either type is accepted.
 
     document_id is only used as a lookup key among the files found in the
     recognised document directories; it is never joined into a filesystem path.
     """
     found = discover_documents(documents_path).get(document_id)
-    if found is None or found[0] != expected_type:
-        raise DocumentNotFoundError(f"No {expected_type} with ID '{document_id}'")
+    if found is None or (expected_type is not None and found[0] != expected_type):
+        raise DocumentNotFoundError(
+            f"No {expected_type or 'document'} with ID '{document_id}'"
+        )
     return found[1].read_text(encoding="utf-8")
 
 
