@@ -3,16 +3,21 @@ import json
 import logging
 from pathlib import Path
 
+from . import document_processor
 from .config import Settings
-from . import document_processor as _document_processor  # live attribute access for fingerprint
-from .document_processor import load_and_chunk
-from .vector_store import EmbedFn, delete_by_document_id, get_collection, index_documents
+from .vector_store import (
+    EmbedFn,
+    delete_by_document_id,
+    delete_stale_chunks,
+    get_collection,
+    index_documents,
+)
 
 logger = logging.getLogger(__name__)
 
 _HASH_STATE_FILE = ".doc_hashes.json"
 
-# Key under which the chunker fingerprint is stored in the hash state file.
+# Key under which the indexing fingerprint is stored in the hash state file.
 # The leading underscore distinguishes it from document_id keys.
 _FINGERPRINT_KEY = "_chunker_fingerprint"
 
@@ -28,23 +33,20 @@ def compute_file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _compute_chunker_fingerprint(embedding_model: str) -> str:
-    """Return a fingerprint that captures the current chunking and embedding configuration.
+def _compute_indexing_fingerprint(embedding_model: str, collection_name: str) -> str:
+    """Return a fingerprint of the configuration the stored index was built with.
 
-    Combines CHUNKER_VERSION, key splitting parameters, and the embedding model
-    identifier. A change to any of these values will cause run_indexing to
-    re-index all documents on the next run, even if the source files themselves
-    are unchanged.
-
-    The embedding model is included because stored vectors become stale when the
-    model changes, even if two models happen to produce vectors with the same
-    dimensions.
+    Combines CHUNKER_VERSION, MAX_CHUNK_CHARS, OVERLAP_CHARS, the embedding model
+    and the collection name. A change to any of them re-indexes all documents:
+    stored vectors are stale under another chunker or model, and another
+    collection does not hold them.
     """
     content = (
-        f"{_document_processor.CHUNKER_VERSION}"
-        f":{_document_processor.MAX_CHUNK_CHARS}"
-        f":{_document_processor.OVERLAP_CHARS}"
+        f"{document_processor.CHUNKER_VERSION}"
+        f":{document_processor.MAX_CHUNK_CHARS}"
+        f":{document_processor.OVERLAP_CHARS}"
         f":{embedding_model}"
+        f":{collection_name}"
     )
     return hashlib.sha256(content.encode()).hexdigest()[:16]
 
@@ -95,19 +97,18 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
       "deleted"  — file removed from disk; chunks deleted from Chroma
       "error: …" — indexing failed; stored hash not updated
 
-    Re-indexing is triggered for a document when either its file hash has
-    changed or the chunker fingerprint has changed. The fingerprint captures
-    CHUNKER_VERSION plus MAX_CHUNK_CHARS and OVERLAP_CHARS, so changes to
-    either the algorithm or its parameters are detected automatically.
+    Re-indexing is triggered for a document when either its file hash or the
+    indexing fingerprint has changed (see _compute_indexing_fingerprint).
+
+    A document's new chunks are embedded and written before its leftover chunks
+    are removed. Not transactional: if chunking or embedding fails, the previous
+    chunks are kept; a failure while writing or removing can leave a mix of old
+    and new chunks. Either way its stored hash is not updated, so it is retried
+    on the next run.
 
     The new fingerprint is only committed to the state file when no errors
     occurred. If any indexing operation fails, the old fingerprint is retained
     so the next run retries everything and eventually converges.
-
-    NOTE: This implementation is not compatible with the previous hash state
-    format, which used bare source names ("cv", "job_description") as keys.
-    If an existing chroma_db/ contains data indexed by the old code, delete
-    chroma_db/ entirely before the first run to ensure a clean re-index.
     """
     docs_path = settings.documents_path
     chroma_path = settings.chroma_path
@@ -115,12 +116,14 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
     discovered = discover_documents(docs_path)
 
     stored_hashes = _load_stored_hashes(chroma_path)
-    current_fingerprint = _compute_chunker_fingerprint(settings.embedding_model)
+    current_fingerprint = _compute_indexing_fingerprint(
+        settings.embedding_model, settings.chroma_collection_name
+    )
     fingerprint_changed = stored_hashes.get(_FINGERPRINT_KEY) != current_fingerprint
 
     if fingerprint_changed:
         logger.info(
-            "Chunker fingerprint changed (stored=%s current=%s); all documents will be re-indexed.",
+            "Indexing fingerprint changed (stored=%s current=%s); all documents will be re-indexed.",
             stored_hashes.get(_FINGERPRINT_KEY),
             current_fingerprint,
         )
@@ -151,13 +154,16 @@ def run_indexing(settings: Settings, embed_fn: EmbedFn) -> dict[str, str]:
 
         logger.info("Indexing: %s (%s)", path.name, doc_id)
         try:
-            chunks = load_and_chunk(path, doc_type, doc_id)
-            delete_by_document_id(collection, doc_id)
+            chunks = document_processor.load_and_chunk(path, doc_type, doc_id)
+            # Embeds before writing anything; only then are leftovers removed.
             index_documents(collection, chunks, embed_fn)
+            delete_stale_chunks(collection, doc_id, [chunk.id for chunk in chunks])
             pending_hashes[doc_id] = current_hash
             status[doc_id] = "indexed"
         except Exception as exc:
-            logger.error("Failed to index %s: %s", path.name, exc)
+            # Deliberately broad: whatever goes wrong with one document is
+            # reported, and the others are still processed.
+            logger.exception("Failed to index %s", path.name)
             status[doc_id] = f"error: {exc}"
 
     # Commit the new fingerprint only when no indexing errors occurred.

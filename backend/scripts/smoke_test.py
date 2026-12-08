@@ -1,15 +1,19 @@
-# Manual tests to run to check and debug ingestion, indexing and retrieval behaviour.
+# Manual check of the indexing, embedding and retrieval pipeline. It does not
+# exercise the HTTP API or the conversation, and is not part of the test suite.
+#
+# Run from backend/:  uv run python -m scripts.smoke_test
+#
+# It uses the configured Chroma database and can change it by indexing, and makes
+# real OpenAI embedding calls (for the queries, and for any indexing needed).
 # Requires Markdown files in documents/cvs/ and documents/job_descriptions/,
 # and a valid OpenAI API key in backend/.env.
-#
-# NOTE: If upgrading from an earlier version that stored chunks with a "source"
-# metadata field, delete chroma_db/ before running to force a clean re-index.
+
+from openai import OpenAI
 
 from app.config import Settings
 from app.indexing import run_indexing
-from app.shortlisting import rank_jobs_for_cv
-from app.vector_store import get_collection, make_openai_embed_fn, retrieve
-from openai import OpenAI
+from app.shortlisting import build_shortlist
+from app.vector_store import get_collection, make_openai_embed_fn, query_by_embeddings
 
 settings = Settings()
 client = OpenAI(api_key=settings.openai_api_key)
@@ -72,7 +76,7 @@ general_queries = [
 print("\n=== Retrieval across all documents ===")
 for query in general_queries:
     print(f"\nQUERY: {query}")
-    results = retrieve(collection, query, embed_fn)
+    results = query_by_embeddings(collection, embed_fn([query]))[0]
     for r in results:
         print("\n")
         print(
@@ -87,9 +91,9 @@ for query in general_queries:
 print("\n=== Retrieval filtered to all job descriptions ===")
 jd_query = "What technical skills are required?"
 print(f"QUERY: {jd_query}")
-jd_results = retrieve(
-    collection, jd_query, embed_fn, n_results=5, document_type_filter="job_description"
-)
+jd_results = query_by_embeddings(
+    collection, embed_fn([jd_query]), document_type_filter="job_description"
+)[0]
 for r in jd_results:
     print("\n")
     print(
@@ -99,49 +103,6 @@ for r in jd_results:
     )
     print(f"  {r['text'][:200]}")
 
-# Retrieval filtered to a single job description — uses the first discovered JD.
-jd_meta = collection.get(
-    where={"document_type": "job_description"},
-    include=["metadatas"],
-)
-if jd_meta["ids"]:
-    first_jd_id = jd_meta["metadatas"][0]["document_id"]
-    print(f"\n=== Retrieval filtered to individual document: {first_jd_id} ===")
-    jd_query = "What experience and skills does this role require?"
-    print(f"QUERY: {jd_query}")
-    jd_results = retrieve(
-        collection, jd_query, embed_fn, n_results=5, document_id_filter=first_jd_id
-    )
-    for r in jd_results:
-        print("\n")
-        print(
-            f"  Distance: {r['distance']:.4f} | "
-            f"Section: {r['section']}"
-        )
-        print(f"  {r['text'][:200]}")
-else:
-    print("\nNo job description documents found — skipping individual document retrieval.")
-
-# Retrieval filtered to a single document — uses the first discovered CV.
-cv_meta = collection.get(where={"document_type": "cv"}, include=["metadatas"])
-if cv_meta["ids"]:
-    first_cv_id = cv_meta["metadatas"][0]["document_id"]
-    print(f"\n=== Retrieval filtered to individual document: {first_cv_id} ===")
-    cv_query = "What is the candidate's most recent role?"
-    print(f"QUERY: {cv_query}")
-    cv_results = retrieve(
-        collection, cv_query, embed_fn, n_results=5, document_id_filter=first_cv_id
-    )
-    for r in cv_results:
-        print("\n")
-        print(
-            f"  Distance: {r['distance']:.4f} | "
-            f"Section: {r['section']}"
-        )
-        print(f"  {r['text'][:200]}")
-else:
-    print("\nNo CV documents found — skipping individual document retrieval.")
-
 # ---------------------------------------------------------------------------
 # Job shortlisting
 # ---------------------------------------------------------------------------
@@ -150,7 +111,7 @@ if cv_meta["ids"]:
     shortlist_cv_id = cv_meta["metadatas"][0]["document_id"]
     print(f"\n=== Job shortlist for CV: {shortlist_cv_id} ===")
 
-    shortlist = rank_jobs_for_cv(collection, shortlist_cv_id)
+    shortlist = build_shortlist(collection, shortlist_cv_id).entries
 
     if not shortlist:
         print("  No job descriptions could be ranked (none indexed, or no matches found).")

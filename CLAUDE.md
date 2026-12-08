@@ -4,7 +4,7 @@
 - `documents/cvs/`, `documents/job_descriptions/` — source Markdown files
 - `backend/app/` — FastAPI application (`main.py`) and its modules
 - `backend/tests/` — pytest suites
-- `backend/scripts/smoke_test.py` — manual check against the real OpenAI API
+- `backend/scripts/smoke_test.py` — manual check of indexing and retrieval (see Tests)
 - `frontend/` — Next.js / React single-page interface
 - `chroma_db/` — Chroma persistent storage (gitignored)
 
@@ -86,11 +86,28 @@ No test calls OpenAI: embeddings and model responses are mocked. API tests use
 `create_app(lifespan=None)` plus dependency overrides, so startup indexing does not run.
 Dependency overrides alone do not skip lifespan code.
 
+### Smoke script (manual, not part of the tests)
+
+```bash
+# From backend/
+uv run python -m scripts.smoke_test
+```
+
+It checks indexing, embedding and retrieval, not the HTTP API or the conversation. It uses
+the configured Chroma database, which indexing can modify, and makes real OpenAI embedding
+calls. Run it as a module: running the file directly cannot import `app`.
+
 ## Indexing
 Documents are indexed at application startup. `indexing.py` computes SHA-256 hashes of the
 source Markdown files and compares them against `chroma_db/.doc_hashes.json`. Only changed
 or new documents are re-indexed. Restart after adding or editing documents. To force a full
 re-index, delete `chroma_db/` and restart.
+
+A change to the chunking settings, embedding model or collection name re-indexes everything.
+A document's new chunks are embedded and written before its leftover chunks are removed. If
+chunking or embedding fails, its previous chunks are kept; a failure while writing or
+removing can leave a mix of old and new chunks. Either way the error is logged, the stored
+hash is not updated and the document is re-indexed at the next start.
 
 ## API
 - `POST /shortlist` — `{cv_document_id}` → `{cv_chunks, rankings}`: ranked job

@@ -162,12 +162,3 @@ def build_shortlist(
         ],
         entries=entries,
     )
-
-
-def rank_jobs_for_cv(
-    collection: Collection,
-    cv_document_id: str,
-    n_jd_results: int = 5,
-) -> list[ShortlistEntry]:
-    """Return only the ranked entries of build_shortlist."""
-    return build_shortlist(collection, cv_document_id, n_jd_results).entries

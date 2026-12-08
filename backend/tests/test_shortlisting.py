@@ -9,9 +9,8 @@ import pytest
 from chromadb import Collection
 
 from app.document_processor import Chunk
-from app.shortlisting import MatchDetail, ShortlistEntry, _aggregate_scores, rank_jobs_for_cv
+from app.shortlisting import _aggregate_scores, build_shortlist
 from app.vector_store import index_documents
-
 
 # ---------------------------------------------------------------------------
 # Test data builders
@@ -184,29 +183,29 @@ def test_aggregate_empty_results_returns_empty() -> None:
 
 
 # ---------------------------------------------------------------------------
-# rank_jobs_for_cv — integration tests with Chroma
+# build_shortlist — integration tests with Chroma
 # ---------------------------------------------------------------------------
 
-def test_rank_jobs_no_embed_fn_required(collection: Collection, embed_fn) -> None:
-    """rank_jobs_for_cv must not require an embed_fn argument."""
+def test_build_shortlist_no_embed_fn_required(collection: Collection, embed_fn) -> None:
+    """build_shortlist must not require an embed_fn argument."""
     cv_chunks = _cv("cvs/alice", ["Experienced Python engineer."])
     jd_chunks = _jd("job_descriptions/jd_a", ["Python and Django required."])
     index_documents(collection, cv_chunks + jd_chunks, embed_fn)
 
-    # rank_jobs_for_cv does not accept embed_fn — verify it runs without one.
-    result = rank_jobs_for_cv(collection, "cvs/alice")
+    # build_shortlist does not accept embed_fn — verify it runs without one.
+    result = build_shortlist(collection, "cvs/alice").entries
 
     assert isinstance(result, list)
 
 
-def test_rank_jobs_returns_jd_documents_only(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_returns_jd_documents_only(collection: Collection, embed_fn) -> None:
     """All returned entries must be job descriptions, not CVs."""
     cv_chunks = _cv("cvs/alice", ["Experienced Python engineer."])
     jd_chunks = _jd("job_descriptions/jd_a", ["Python required."]) + \
                 _jd("job_descriptions/jd_b", ["Django and Python."])
     index_documents(collection, cv_chunks + jd_chunks, embed_fn)
 
-    result = rank_jobs_for_cv(collection, "cvs/alice")
+    result = build_shortlist(collection, "cvs/alice").entries
 
     for entry in result:
         assert entry.document_id.startswith("job_descriptions/")
@@ -215,34 +214,34 @@ def test_rank_jobs_returns_jd_documents_only(collection: Collection, embed_fn) -
             assert not match.jd_chunk_id.startswith("cvs-")
 
 
-def test_rank_jobs_empty_cv_returns_empty_list(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_empty_cv_returns_empty_list(collection: Collection, embed_fn) -> None:
     """CV not in Chroma → empty list, no error."""
     jd_chunks = _jd("job_descriptions/jd_a", ["Python required."])
     index_documents(collection, jd_chunks, embed_fn)
 
-    result = rank_jobs_for_cv(collection, "cvs/nonexistent")
+    result = build_shortlist(collection, "cvs/nonexistent").entries
 
     assert result == []
 
 
-def test_rank_jobs_no_jds_indexed_returns_empty_list(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_no_jds_indexed_returns_empty_list(collection: Collection, embed_fn) -> None:
     """Only CV chunks in collection → empty list."""
     cv_chunks = _cv("cvs/alice", ["Experienced Python engineer."])
     index_documents(collection, cv_chunks, embed_fn)
 
-    result = rank_jobs_for_cv(collection, "cvs/alice")
+    result = build_shortlist(collection, "cvs/alice").entries
 
     assert result == []
 
 
-def test_rank_jobs_multiple_cvs_uses_selected_cv_only(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_multiple_cvs_uses_selected_cv_only(collection: Collection, embed_fn) -> None:
     """Only the selected CV's chunks must influence the result."""
     cv_alice = _cv("cvs/alice", ["Python and backend experience."])
     cv_bob = _cv("cvs/bob", ["Frontend and React experience."])
     jd_chunks = _jd("job_descriptions/jd_a", ["Python backend role."])
     index_documents(collection, cv_alice + cv_bob + jd_chunks, embed_fn)
 
-    result = rank_jobs_for_cv(collection, "cvs/alice")
+    result = build_shortlist(collection, "cvs/alice").entries
 
     # Every match must reference Alice's chunk IDs, not Bob's.
     for entry in result:
@@ -252,12 +251,12 @@ def test_rank_jobs_multiple_cvs_uses_selected_cv_only(collection: Collection, em
             )
 
 
-def test_rank_jobs_uses_stored_embeddings(collection: Collection, embed_fn) -> None:
-    """Verify rank_jobs_for_cv reads embeddings from Chroma, not an external API.
+def test_build_shortlist_uses_stored_embeddings(collection: Collection, embed_fn) -> None:
+    """Verify build_shortlist reads embeddings from Chroma, not an external API.
 
     Done by patching query_by_embeddings to intercept the call: if the CV's
     stored embeddings were retrieved correctly, the patch receives non-empty
-    vectors. If rank_jobs_for_cv had tried to call embed_fn, we'd see that
+    vectors. If build_shortlist had tried to call embed_fn, we'd see that
     instead (but embed_fn is not passed and there's no code path for it).
     """
     cv_chunks = _cv("cvs/alice", ["Python engineer.", "Led backend teams."])
@@ -273,7 +272,7 @@ def test_rank_jobs_uses_stored_embeddings(collection: Collection, embed_fn) -> N
         return real_qbe(coll, embeddings, **kwargs)
 
     with patch("app.shortlisting.query_by_embeddings", side_effect=spy_query):
-        rank_jobs_for_cv(collection, "cvs/alice")
+        build_shortlist(collection, "cvs/alice")
 
     assert len(captured) == 1          # single batch call
     batch = captured[0]
@@ -282,7 +281,7 @@ def test_rank_jobs_uses_stored_embeddings(collection: Collection, embed_fn) -> N
     assert all(len(v) > 0 for v in batch)
 
 
-def test_rank_jobs_single_batch_query(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_single_batch_query(collection: Collection, embed_fn) -> None:
     """All CV chunk embeddings are sent in one batch, not one call per chunk."""
     cv_chunks = _cv("cvs/alice", ["Python.", "Django.", "FastAPI."])
     jd_chunks = _jd("job_descriptions/jd_a", ["Python and Django required."])
@@ -296,7 +295,7 @@ def test_rank_jobs_single_batch_query(collection: Collection, embed_fn) -> None:
         return real_qbe(coll, embeddings, **kwargs)
 
     with patch("app.shortlisting.query_by_embeddings", side_effect=counting_query):
-        rank_jobs_for_cv(collection, "cvs/alice")
+        build_shortlist(collection, "cvs/alice")
 
     assert len(call_count) == 1, (
         f"Expected 1 batch call, got {len(call_count)} calls"
@@ -306,7 +305,7 @@ def test_rank_jobs_single_batch_query(collection: Collection, embed_fn) -> None:
     )
 
 
-def test_rank_jobs_result_sorted_descending(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_result_sorted_descending(collection: Collection, embed_fn) -> None:
     """Returned entries must be ordered by score, highest first."""
     cv_chunks = _cv("cvs/alice", ["Python and Django backend."])
     jd_chunks = (
@@ -315,19 +314,19 @@ def test_rank_jobs_result_sorted_descending(collection: Collection, embed_fn) ->
     )
     index_documents(collection, cv_chunks + jd_chunks, embed_fn)
 
-    result = rank_jobs_for_cv(collection, "cvs/alice")
+    result = build_shortlist(collection, "cvs/alice").entries
 
     scores = [e.score for e in result]
     assert scores == sorted(scores, reverse=True)
 
 
-def test_rank_jobs_match_detail_fields(collection: Collection, embed_fn) -> None:
+def test_build_shortlist_match_detail_fields(collection: Collection, embed_fn) -> None:
     """Every MatchDetail must carry all four required fields with valid types."""
     cv_chunks = _cv("cvs/alice", ["Python engineer."])
     jd_chunks = _jd("job_descriptions/jd_a", ["Python required."])
     index_documents(collection, cv_chunks + jd_chunks, embed_fn)
 
-    result = rank_jobs_for_cv(collection, "cvs/alice")
+    result = build_shortlist(collection, "cvs/alice").entries
 
     assert result, "Expected at least one entry"
     for entry in result:

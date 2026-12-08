@@ -1,6 +1,6 @@
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import chromadb
 from chromadb import Collection
@@ -67,76 +67,19 @@ def delete_by_document_id(collection: Collection, document_id: str) -> None:
     )
 
 
-def retrieve(
-    collection: Collection,
-    query: str,
-    embed_fn: EmbedFn,
-    n_results: int = 5,
-    document_id_filter: str | None = None,
-    document_type_filter: str | None = None,
-) -> list[dict]:
-    """Return the top-n most relevant chunks for a query.
-
-    Each result is a dict with keys: text, document_type, document_id, section,
-    chunk_index, distance. Lower distance means more similar (cosine distance).
-
-    document_id_filter and document_type_filter may be supplied individually or
-    together. When both are given they are combined with AND logic.
-    """
-    query_embedding = embed_fn([query])[0]
-
-    conditions = []
-    if document_id_filter is not None:
-        conditions.append({"document_id": document_id_filter})
-    if document_type_filter is not None:
-        conditions.append({"document_type": document_type_filter})
-
-    if len(conditions) == 0:
-        where = None
-    elif len(conditions) == 1:
-        where = conditions[0]
-    else:
-        where = {"$and": conditions}
-
-    # Clamp n_results to the actual number of matching documents. Using the
-    # total collection count when a filter is applied would overestimate and
-    # cause Chroma to raise an error on small filtered subsets.
-    if where is not None:
-        count = len(collection.get(where=where, include=["metadatas"])["ids"])
-    else:
-        count = collection.count()
-
-    if count == 0:
-        return []
-    effective_n = min(n_results, count)
-
-    results = collection.query(
-        query_embeddings=[query_embedding],
-        n_results=effective_n,
-        where=where,
-        include=["documents", "metadatas", "distances"],
-    )
-
-    # Chroma returns column-oriented results; index [0] is the first (only) query.
-    return [
-        {
-            "text": text,
-            "document_type": metadata["document_type"],
-            "document_id": metadata["document_id"],
-            "section": metadata["section"],
-            "chunk_index": metadata["chunk_index"],
-            "distance": distance,
-        }
-        for text, metadata, distance in zip(
-            results["documents"][0],
-            results["metadatas"][0],
-            results["distances"][0],
-        )
-    ]
+def delete_stale_chunks(
+    collection: Collection, document_id: str, current_ids: list[str]
+) -> None:
+    """Remove a document's chunks that are not among current_ids."""
+    stored = collection.get(where={"document_id": document_id}, include=[])["ids"]
+    stale = sorted(set(stored) - set(current_ids))
+    if stale:
+        collection.delete(ids=stale)
+        logger.info("Deleted %d stale chunks of '%s'", len(stale), document_id)
 
 
 def get_document_chunks(collection: Collection, document_id: str) -> list[dict]:
-    """Return every stored chunk of a document, with its embedding.
+    """Return every stored chunk of a document, with its embedding, in chunk order.
 
     Each dict has: id, embedding, text, section, chunk_index. One read supplies
     both the vectors used for scoring and the text used to explain it.
@@ -150,7 +93,7 @@ def get_document_chunks(collection: Collection, document_id: str) -> list[dict]:
     if not result["ids"]:
         return []
     # Chroma may return numpy arrays; convert to plain Python lists.
-    return [
+    chunks = [
         {
             "id": chunk_id,
             "embedding": emb.tolist() if hasattr(emb, "tolist") else list(emb),
@@ -165,6 +108,8 @@ def get_document_chunks(collection: Collection, document_id: str) -> list[dict]:
             result["metadatas"],
         )
     ]
+    # Chroma does not promise an order; scoring and the explanation rely on one.
+    return sorted(chunks, key=lambda chunk: chunk["chunk_index"])
 
 
 def query_by_embeddings(

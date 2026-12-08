@@ -6,8 +6,8 @@ from app.document_processor import (
     MAX_CHUNK_CHARS,
     OVERLAP_CHARS,
     Chunk,
-    load_and_chunk,
     _split_section,
+    load_and_chunk,
 )
 
 # ---------------------------------------------------------------------------

@@ -1,12 +1,10 @@
 import json
 from pathlib import Path
 
-import pytest
-
 from app.config import Settings
 from app.indexing import (
     _FINGERPRINT_KEY,
-    _compute_chunker_fingerprint,
+    _compute_indexing_fingerprint,
     _hash_file_path,
     compute_file_hash,
     run_indexing,
@@ -25,8 +23,8 @@ JD_DOC_ID = "job_descriptions/job_description"
 
 def _write_docs(
     docs_dir: Path,
-    cv_text: str = None,
-    jd_text: str = None,
+    cv_text: str | None = None,
+    jd_text: str | None = None,
 ) -> None:
     """Write one CV and one JD into the expected subdirectory structure."""
     cvs_dir = docs_dir / "cvs"
@@ -178,7 +176,7 @@ def test_hash_updated_for_changed_document(tmp_path: Path, embed_fn) -> None:
 # ---------------------------------------------------------------------------
 
 def test_multiple_cvs_all_indexed(tmp_path: Path, embed_fn) -> None:
-    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    settings, docs_dir, _ = _make_settings(tmp_path)
     cvs_dir = docs_dir / "cvs"
     jds_dir = docs_dir / "job_descriptions"
     cvs_dir.mkdir()
@@ -294,12 +292,12 @@ def test_only_discovered_types_appear_in_status(tmp_path: Path, embed_fn) -> Non
 
     status = run_indexing(settings, embed_fn)
 
-    assert all(k.startswith("cvs/") or k.startswith("_") for k in status)
+    assert all(k.startswith(("cvs/", "_")) for k in status)
     assert status[CV_DOC_ID] == "indexed"
 
 
 # ---------------------------------------------------------------------------
-# Chunker fingerprint
+# Indexing fingerprint
 # ---------------------------------------------------------------------------
 
 def test_fingerprint_stored_in_hash_file(tmp_path: Path, embed_fn) -> None:
@@ -313,18 +311,18 @@ def test_fingerprint_stored_in_hash_file(tmp_path: Path, embed_fn) -> None:
     assert stored[_FINGERPRINT_KEY]  # non-empty string
 
 
-def test_compute_chunker_fingerprint_changes_with_version(monkeypatch) -> None:
+def test_fingerprint_changes_with_chunker_version(monkeypatch) -> None:
     model = "text-embedding-3-small"
-    fp_before = _compute_chunker_fingerprint(model)
+    fp_before = _compute_indexing_fingerprint(model, "documents")
     monkeypatch.setattr("app.document_processor.CHUNKER_VERSION", "bumped-for-test")
-    fp_after = _compute_chunker_fingerprint(model)
+    fp_after = _compute_indexing_fingerprint(model, "documents")
     assert fp_before != fp_after
 
 
 def test_chunker_version_change_triggers_reindex(
     tmp_path: Path, embed_fn, monkeypatch
 ) -> None:
-    """Documents must be re-indexed when the chunker fingerprint changes,
+    """Documents must be re-indexed when the indexing fingerprint changes,
     even if the source files are unchanged."""
     settings, docs_dir, _ = _make_settings(tmp_path)
     _write_docs(docs_dir)
@@ -349,13 +347,15 @@ def test_fingerprint_updated_after_version_change(
     run_indexing(settings, embed_fn)
 
     stored = json.loads(_hash_file_path(chroma_dir).read_text())
-    assert stored[_FINGERPRINT_KEY] == _compute_chunker_fingerprint("text-embedding-3-small")
+    assert stored[_FINGERPRINT_KEY] == _compute_indexing_fingerprint(
+        "text-embedding-3-small", settings.chroma_collection_name
+    )
 
 
 def test_no_reindex_when_fingerprint_and_docs_unchanged(
     tmp_path: Path, embed_fn
 ) -> None:
-    """When neither source files nor the chunker fingerprint change, all
+    """When neither source files nor the indexing fingerprint change, all
     documents must be skipped and no embeddings generated."""
     settings, docs_dir, _ = _make_settings(tmp_path)
     _write_docs(docs_dir)
@@ -373,8 +373,8 @@ def test_no_reindex_when_fingerprint_and_docs_unchanged(
 
 def test_fingerprint_changes_with_embedding_model() -> None:
     """Different embedding models must produce different fingerprints."""
-    fp_small = _compute_chunker_fingerprint("text-embedding-3-small")
-    fp_large = _compute_chunker_fingerprint("text-embedding-3-large")
+    fp_small = _compute_indexing_fingerprint("text-embedding-3-small", "documents")
+    fp_large = _compute_indexing_fingerprint("text-embedding-3-large", "documents")
     assert fp_small != fp_large
 
 
@@ -415,4 +415,150 @@ def test_fingerprint_updated_after_model_change(tmp_path: Path, embed_fn) -> Non
     run_indexing(settings_v2, embed_fn)
 
     stored = json.loads(_hash_file_path(chroma_dir).read_text())
-    assert stored[_FINGERPRINT_KEY] == _compute_chunker_fingerprint("text-embedding-3-large")
+    assert stored[_FINGERPRINT_KEY] == _compute_indexing_fingerprint(
+        "text-embedding-3-large", settings_v2.chroma_collection_name
+    )
+
+
+# ---------------------------------------------------------------------------
+# Collection name fingerprint
+# ---------------------------------------------------------------------------
+
+def _counting(embed_fn):
+    """Wrap embed_fn, recording the texts of every call."""
+    calls: list[list[str]] = []
+
+    def counted(texts: list[str]) -> list[list[float]]:
+        calls.append(texts)
+        return embed_fn(texts)
+
+    return counted, calls
+
+
+def test_fingerprint_changes_with_collection_name() -> None:
+    model = "text-embedding-3-small"
+    assert _compute_indexing_fingerprint(model, "first") != _compute_indexing_fingerprint(
+        model, "second"
+    )
+
+
+def test_collection_name_change_triggers_reindex(tmp_path: Path, embed_fn) -> None:
+    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings, embed_fn)
+    renamed = settings.model_copy(
+        update={"chroma_collection_name": f"{settings.chroma_collection_name}_new"}
+    )
+
+    status = run_indexing(renamed, embed_fn)
+
+    assert status == {CV_DOC_ID: "indexed", JD_DOC_ID: "indexed"}
+    assert get_collection(chroma_dir, renamed.chroma_collection_name).count() == 2
+
+
+def test_unchanged_collection_name_makes_no_embedding_calls(
+    tmp_path: Path, embed_fn
+) -> None:
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings, embed_fn)
+    counted, calls = _counting(embed_fn)
+
+    status = run_indexing(settings, counted)
+
+    assert status == {CV_DOC_ID: "skipped", JD_DOC_ID: "skipped"}
+    assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# Failed re-indexing
+# ---------------------------------------------------------------------------
+
+def _failing_embed_fn(texts: list[str]) -> list[list[float]]:
+    raise RuntimeError("embedding unavailable")
+
+
+def _snapshot(settings: Settings) -> dict[str, tuple[str, list[float]]]:
+    """Every stored chunk: id -> (text, vector)."""
+    collection = get_collection(settings.chroma_path, settings.chroma_collection_name)
+    stored = collection.get(include=["documents", "embeddings"])
+    return {
+        chunk_id: (text, [float(v) for v in vector])
+        for chunk_id, text, vector in zip(
+            stored["ids"], stored["documents"], stored["embeddings"]
+        )
+    }
+
+
+def _stored_state(chroma_dir: Path) -> dict[str, str]:
+    return json.loads(_hash_file_path(chroma_dir).read_text())
+
+
+def test_failed_reindex_keeps_previous_chunks_and_is_retried(
+    tmp_path: Path, embed_fn
+) -> None:
+    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir, cv_text="# CV\n\n## Summary\n\nOriginal content.")
+    run_indexing(settings, embed_fn)
+    chunks_before, state_before = _snapshot(settings), _stored_state(chroma_dir)
+    _write_docs(docs_dir, cv_text="# CV\n\n## Summary\n\nNew content.")
+
+    status = run_indexing(settings, _failing_embed_fn)
+
+    assert status[CV_DOC_ID] == "error: embedding unavailable"
+    assert status[JD_DOC_ID] == "skipped"
+    assert _snapshot(settings) == chunks_before
+    assert _stored_state(chroma_dir) == state_before
+
+    counted, calls = _counting(embed_fn)
+    retry = run_indexing(settings, counted)
+
+    assert retry[CV_DOC_ID] == "indexed"
+    assert len(calls) == 1  # embedded once, not once per step
+    texts = [text for text, _ in _snapshot(settings).values()]
+    assert any("New content" in t for t in texts)
+    assert not any("Original content" in t for t in texts)
+    assert _stored_state(chroma_dir)[CV_DOC_ID] == compute_file_hash(
+        docs_dir / "cvs" / "cv.md"
+    )
+
+
+def test_reindex_removes_chunks_a_shorter_document_no_longer_has(
+    tmp_path: Path, embed_fn
+) -> None:
+    settings, docs_dir, _ = _make_settings(tmp_path)
+    _write_docs(docs_dir, cv_text="# CV\n\n## A\n\nOne.\n\n## B\n\nTwo.\n\n## C\n\nThree.")
+    run_indexing(settings, embed_fn)
+    _write_docs(docs_dir, cv_text="# CV\n\n## A\n\nOnly.")
+
+    run_indexing(settings, embed_fn)
+
+    assert sorted(_snapshot(settings)) == ["cvs-cv-0", "job_descriptions-job_description-0"]
+
+
+def test_failure_during_fingerprint_change_keeps_old_fingerprint_and_data(
+    tmp_path: Path, embed_fn, monkeypatch
+) -> None:
+    settings, docs_dir, chroma_dir = _make_settings(tmp_path)
+    _write_docs(docs_dir)
+    run_indexing(settings, embed_fn)
+    chunks_before, state_before = _snapshot(settings), _stored_state(chroma_dir)
+    monkeypatch.setattr("app.document_processor.CHUNKER_VERSION", "bumped-for-test")
+
+    def fails_for_the_cv(texts: list[str]) -> list[list[float]]:
+        if any("Experienced engineer" in t for t in texts):
+            raise RuntimeError("embedding unavailable")
+        return embed_fn(texts)
+
+    status = run_indexing(settings, fails_for_the_cv)
+
+    # One failure does not stop the other document.
+    assert status[CV_DOC_ID].startswith("error:")
+    assert status[JD_DOC_ID] == "indexed"
+    assert _stored_state(chroma_dir)[_FINGERPRINT_KEY] == state_before[_FINGERPRINT_KEY]
+    assert _snapshot(settings) == chunks_before
+
+    assert run_indexing(settings, embed_fn) == {
+        CV_DOC_ID: "indexed", JD_DOC_ID: "indexed"
+    }
+    assert _stored_state(chroma_dir)[_FINGERPRINT_KEY] != state_before[_FINGERPRINT_KEY]
