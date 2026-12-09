@@ -1,5 +1,7 @@
 # README
 
+A prototype career intelligence assistant that uses semantic matching to rank job opportunities against a candidate's CV, with an LLM-powered conversational assistant to support role evaluation and application preparation.
+
 ## A. Quick Setup
 
 Clone the repository and navigate to its root directory before following these
@@ -40,7 +42,7 @@ machine only.
 
 The first start indexes the documents, which makes a few OpenAI embedding calls.
 Check the result with `docker compose logs backend`; each document should show
-`indexed` or `skipped`. A line showing `error` (for example, a rejected key) means that document is not searchable: fix the cause and run `docker compose restart backend`.
+`indexed` or `skipped`. A line showing `error` (for example, a rejected key) means that document is not searchable: fix the cause and recreate the backend container with `docker compose up -d backend`.
 
 The backend requires a valid OpenAI API key for both document indexing and
 conversational functionality. Check that both containers are running with:
@@ -185,11 +187,11 @@ The matching mechanism was one of the most important design decisions and it is 
 7. The similarity scores for each CV chunk that make it through the above top five process are summed and then divided by the number of CV chunks to give an overall match score.
 8. Job descriptions are then ranked based on the overall match score.
 
-It is recognised that this method imposes quite a harsh penalty for lower similarity scores, and that adding or removing job descriptions could lead to different match scores, but that is intentional. It is meant to be show a strong match relative to other jobs. This method would need to be tested and modified for a scaled implementation. It would also be interesting to run the match in the opposite direction i.e. job description to CV.
+It is recognised that this method imposes quite a harsh penalty for lower similarity scores (which are clipped to zero if outside of the top five matches), and that adding or removing job descriptions could lead to different match scores, but that is intentional. It is meant to show a strong match relative to other jobs. This method would need to be tested and modified for a scaled implementation. It would also be interesting to run the match in the opposite direction i.e. job description to CV.
 
 ### E.2. Document ingestion, processing and indexing
 
-The data ingestion stage is explicitly omitted from this MVP as from experience I know that this can be a messy and time consuming process, implementation of this feature is a planned extension as noted in Section H. I instead synthetically created the CV and job descriptions and stored them as Markdown files. I chose Markdown as the document format because it is straightforward to work with and preserves useful structure through headings, and LLMs generally work well with Markdown formatted text. Chunking follows the heading hierarchy, keeping related content together where possible, rather than splitting documents at arbitrary fixed intervals. The overlap between chunks helps preserve context where longer sections need to be split.
+User-facing document ingestion is explicitly omitted from this MVP as from experience I know that this can be a messy and time consuming process, implementation of this feature is a planned extension as noted in Section H. I instead synthetically created the CV and job descriptions and stored them as Markdown files. I chose Markdown as the document format because it is straightforward to work with and preserves useful structure through headings, and LLMs generally work well with Markdown formatted text. Chunking follows the heading hierarchy, keeping related content together where possible, rather than splitting documents at arbitrary fixed intervals. The overlap between chunks helps preserve context where longer sections need to be split.
 
 Document IDs and metadata are retained in the vector store so that chunks can be associated with their original documents and filtered by document type or ID. Document hashes and indexing configuration fingerprints are also used to avoid unnecessarily reprocessing unchanged documents, while ensuring that changes to the documents or indexing configuration trigger reindexing.
 
@@ -233,7 +235,7 @@ Given the time and scope of the assessment, I did not implement a CI/CD pipeline
 
 ## G. AI Tools
 
-I followed my standard process for AI based development on this task. This involves consulting ChatGPT (on the free plan, currently that is likely to be the GPT-6 Luna model but I cannot be certain of this) on the task itself, sounding out ideas, asking for feedback and converging on a project plan. Having developed the plan and the requirements, I then involve a coding agent, in this case Claude Code. For each stage of the development process I will discuss what I want to be achieved with ChatGPT, and ask it to create a planning prompt for Claude Code. Claude Code is generally asked to inspect the current implementation and provide a proposed method for the next increment of development. I read that proposal and pass it back to ChatGPT with any comments I have. Once any areas of uncertainty or corrections to the plan have been addressed, I ask ChatGPT to create an implementation prompt which I then pass back to Claude Code. Every implementation prompt defines the scope of the task, what should and should not be touched, what types of testing are expected, and to produce a brief summary of changes made. This summary is then passed back to ChatGPT again to check that the implementation appears as expected. I then carry out any necessary manual testing, note areas which I want to be improved or changed, those small changes are made either by a simple prompt to Claude Code or manual amendments, and that stage is then committed. 
+I followed my standard process for AI-assisted development on this task. This involves consulting ChatGPT (on the free plan) on the task itself, sounding out ideas, asking for feedback and converging on a project plan. Having developed the plan and the requirements, I then involve a coding agent, in this case Claude Code. For each stage of the development process I will discuss what I want to be achieved with ChatGPT, and ask it to create a planning prompt for Claude Code. Claude Code is generally asked to inspect the current implementation and provide a proposed method for the next increment of development. I read that proposal and pass it back to ChatGPT with any comments I have. Once any areas of uncertainty or corrections to the plan have been addressed, I ask ChatGPT to create an implementation prompt which I then pass back to Claude Code. Every implementation prompt defines the scope of the task, what should and should not be touched, what types of testing are expected, and to produce a brief summary of changes made. This summary is then passed back to ChatGPT again to check that the implementation appears as expected. I then carry out any necessary manual testing, note areas which I want to be improved or changed, those small changes are made either by a simple prompt to Claude Code or manual amendments, and that stage is then committed. 
 
 I find this to be a very effective workflow. The consultation with ChatGPT gives me a guide in areas that I am less familiar with, and also provides an efficient method for creating robust and comprehensive prompts which can be fed into a coding agent. I also like using two different AI providers as one may catch something the other hasn't realised, and it means that usage quota is not used up on the paid Claude Code plan purely for discussing the implementation and planning the project (although in this case only 14% of my weekly Claude Code quota was used for the entire project). Claude Sonnet 5.5 on medium effort was used for all of the incremental implementation stages, with a final full code review performed by Claude Opus 5.5 on high effort in a fresh conversation. It would be interesting to see how different the overall usage would have been if Opus 5.5 had been used for all tasks, but Sonnet 5.5 seemed to perform well as the final code review only identified a small number of improvements, none considered critical.
 
@@ -248,7 +250,7 @@ I find this to be a very effective workflow. The consultation with ChatGPT gives
   - Smarter identification of chunk boundaries to avoid creating unnecessary extra small chunks that can then add extra chunks which influence the scoring mechanism.
   - Investigate maintaining a more consistent number of chunks across job descriptions, so that longer documents do not have a disproportionate influence on the scoring mechanism simply because they provide more opportunities for matches.
 
-- **Further evaluate the need for RAG and agent functionality**: Scaling up the implementation may make these worthy of consideration, I would only add them if a clear need or opportunity for improvement arose.
+- **Further evaluate the need for RAG and agent functionality**: Scaling up the implementation and longer conversations or larger documents may make these worthy of consideration, I would only add them if a clear need or opportunity for improvement arose.
 
 - **Expand the frontend**: Add further pages, including a dedicated landing page rather than taking users directly to the main application.
 
